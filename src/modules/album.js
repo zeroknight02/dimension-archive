@@ -6,9 +6,9 @@
    本模块只负责展示层，不复制任何数据（说明书 11.1）。
    ========================================================== */
 
-import { data, liveWorks, worksByType, getWork, detailsOf, latestExperience, finishedDate, workStatus, statusText, coverUrl, saveSpineArt, imageUrl, setting, saveSetting, emit } from '../core/repo.js';
+import { data, liveWorks, worksByType, getWork, detailsOf, experiencesOf, latestExperience, finishedDate, workStatus, statusText, coverUrl, saveSpineArt, imageUrl, setting, saveSetting, emit, excerpts } from '../core/repo.js';
 import { downloadBlob } from '../core/backup.js';
-import { TYPES, TYPE_MAP, typeDef, statusBucket } from '../core/schema.js';
+import { TYPES, TYPE_MAP, FIELDS, typeDef, statusBucket } from '../core/schema.js';
 import { pref, ui, go, isMobile } from '../core/state.js';
 import { icon, toast, openModal, emptyState, groupIcon } from '../core/ui.js';
 import { esc, ratingShort, initials, coverColor, progressText } from '../core/format.js';
@@ -112,29 +112,47 @@ function spineHTML(t, list, geom) {
     ? Math.round(geom.bw * 2.85)
     : Math.round(geom.bw * 3.02 * (isText ? 1.1 : 1) * (0.95 + Math.min(cnt, 12) * 0.005));
   const art = spineArt(t.id);
+  /* 线装书：题签 + 线脚（期刊/报纸是纸本，用小封面图代替） */
+  const slip = isText && !isMag
+    ? '<span class="spine-slip" aria-hidden="true"></span>' +
+      '<span class="spine-stitch" aria-hidden="true"></span>' +
+      (cnt ? '<span class="spine-slip-sub">' + cnt + ' 册</span>' : '')
+    : '';
 
-  /* 书脊上的实物装饰；黑胶在册子外侧，其余在书脊内部 */
+  /* 期刊、报纸：封面缩略图贴在书脊下半截 */
+  const thumb = isMag && art
+    ? '<span class="spine-thumb"><img src="' + esc(art) + '" alt="" loading="lazy"></span>'
+    : '';
+
+  /* 书脊上的实物装饰：影视/动画/演出/音频都是素面纸本，只用一道细节点出身份 */
+  const DECO = {
+    movie: 'band-2', tv: 'band-1', docu: 'edge',
+    anime: 'obi', musical: 'perf', album: 'band-3'
+  };
+  const GROUP_DECO = { film: 'band-2', comic: 'obi', stage: 'perf', audio: 'band-3' };
+  const decoKind = DECO[t.id] || GROUP_DECO[t.group] || '';
   const innerDeco =
-    t.group === 'comic' ? '<span class="spine-obi">' + esc(t.label) + '</span>' :
-      t.group === 'stage' ? '<span class="spine-ticket"></span>' :
-        t.group === 'game' ? '<span class="spine-case"></span>' :
-          t.group === 'film' ? '<span class="spine-perf"></span>' :
-            isMag ? '<span class="spine-mast">' + esc(t.label) + '</span>' :
-              isAudio ? '' : '<span class="spine-bands"></span>';
+    t.group === 'game' ? '<span class="spine-case"></span>' :
+      isMag ? '' :
+        decoKind ? '<span class="spine-deco is-' + decoKind + '"></span>' :
+          '<span class="spine-bands"></span>';
 
   return '<button class="shelf-book" data-action="album-open" data-value="' + t.id + '"' +
     ' data-type="' + t.id + '" data-group="' + t.group + '" aria-label="' + esc(t.label) + '，长按拖动排序"' +
     ' style="--tc:' + t.color + ';--bw:' + bw + 'px;--bh:' + bh + 'px">' +
-    (isAudio ? '<span class="spine-disc"></span>' : '') +
-    '<span class="spine spine-' + t.group + (art ? ' has-art' : '') + '">' +
-    (art ? '<span class="spine-art"><img src="' + esc(art) + '" alt="" loading="lazy"></span>' : '') +
+    '<span class="spine spine-' + t.group + (art && !isMag ? ' has-art' : '') + '">' +
+    (art && !isMag ? '<span class="spine-art"><img src="' + esc(art) + '" alt="" loading="lazy"></span>' : '') +
     '<span class="spine-cap"></span>' +
+    slip +
     innerDeco +
+    thumb +
     '<span class="spine-icon">' + groupIcon(t.group, 13) + '</span>' +
     '<span class="spine-title">' + esc(t.label) + '</span>' +
     '<span class="spine-foot">' +
-    '<span class="spine-count">' + (cnt ? cnt + ' 张' : '空') + '</span>' +
-    (span ? '<span class="spine-years">' + esc(span) + '</span>' : '') +
+    (isText && !isMag
+      ? (span ? '<span class="spine-years">' + esc(span) + '</span>' : '')
+      : '<span class="spine-count">' + (cnt ? cnt + ' 张' : '空') + '</span>' +
+        (span ? '<span class="spine-years">' + esc(span) + '</span>' : '')) +
     '</span></span></button>';
 }
 
@@ -294,7 +312,7 @@ function cardHTML(w) {
   const ex = latestExperience(w.id);
   const prog = ex ? progressText(typeDef(w.type), ex.progress) : '';
   const cover = coverUrl(w);
-  return '<button class="bk-item" data-action="open-work" data-id="' + w.id + '">' +
+  return '<button class="bk-item" data-action="card-detail" data-id="' + w.id + '">' +
     '<span class="bk-cover" style="--cc:' + coverColor(w.title) + '">' +
     (cover ? '<img src="' + esc(cover) + '" alt="" loading="lazy">' : '<span class="ph">' + esc(initials(w.title)) + '</span>') +
     '</span>' +
@@ -359,7 +377,7 @@ function bookCard(w, type, per) {
   if (isTicketType(type) && ticketMode(type)) {
     /* 一页只放一张时用完整票根，多张时缩成 mini 以免字太小 */
     const mini = per > 1 ? ' mini' : '';
-    return '<div class="bk-item is-tk" data-action="open-work" data-id="' + w.id + '">' +
+    return '<div class="bk-item is-tk" data-action="card-detail" data-id="' + w.id + '">' +
       ticketHTML(w).replace('class="tk"', 'class="tk' + mini + '"') + '</div>';
   }
   return cardHTML(w);
@@ -498,6 +516,7 @@ function renderBook() {
   const type = ui.album.type;
   const view = document.getElementById('view');
   if (!view) return;
+  closeCardDetail();
   const y = window.scrollY;
   view.innerHTML = '<div class="page">' + albumBookView(type) + '</div>';
   window.scrollTo(0, y);
@@ -905,6 +924,11 @@ export function openSpinePicker() {
 /* ---------------- 动作 ---------------- */
 
 export const actions = {
+  /* 卡片模式点开：显示详情，不跳档案馆 */
+  'card-detail': (el, event) => {
+    if (Date.now() - lastDragAt < 600) return;
+    openCardDetail(el.dataset.id);
+  },
   'album-open': (el) => {
     if (Date.now() - lastDragAt < 600) return;
     go('#/album/' + el.dataset.value);
@@ -954,3 +978,261 @@ export const actions = {
 };
 
 /* 供外部调用 */
+
+/* ==========================================================
+   收藏册 · 卡片模式的详情弹窗
+   左边封面，右边按作品类型给出不同的信息。
+   ========================================================== */
+const EMPTY = '—';
+
+/* 右侧多出来的那几行，直接取自该作品类型自己的字段表，
+   只列真的填了值的；顺序按「实体信息优先」排一下。 */
+const PRIORITY = ['platforms', 'publisher', 'imprint', 'studio', 'runtime', 'epCount', 'seasons',
+  'pages', 'volumes', 'chapters', 'cinema', 'venue', 'watchPlace', 'listenPlace', 'gameType',
+  'playTime', 'format', 'binding', 'isbn', 'serialStatus', 'seat', 'shows', 'ticketPrice'];
+
+/* 少数几个字段在不同门类下叫法不同：书/漫画/音乐/游戏里 releaseDate 就是「发行日期」 */
+const LABEL_OVERRIDE = {
+  text: { releaseDate: '发行日期' },
+  comic: { releaseDate: '发行日期' },
+  audio: { releaseDate: '发行日期' },
+  game: { releaseDate: '发行日期' },
+  stage: { releaseDate: '演出日期' }
+};
+
+/* 已经在「时间」「评分/进度」里出现过，或者不该占版面的 */
+const SKIP = new Set(['originalTitle', 'link', 'source', 'purchaseChannel', 'buyDate', 'shelfDate',
+  'lastPlayed', 'gameShots', 'alias', 'aliases']);
+
+const GROUP_HINT = {
+  text: '读', film: '看', comic: '追', stage: '观演', audio: '听', game: '玩', custom: '记录'
+};
+
+let dialog = null;
+
+function day(v) {
+  return v ? String(v).slice(0, 10) : '';
+}
+
+/* 影视 / 演出走票根那套信息：日期、时长·场次、影院·剧场、座位、票价 */
+const TICKET_SKIP = new Set(['cinema', 'venue', 'seat', 'shows', 'ticketPrice', 'runtime', 'watchPlace']);
+
+function ticketCells(w) {
+  const d = detailsOf(w.id);
+  const stage = typeDef(w.type).group === 'stage';
+  const cells = [];
+  const date = finishedDate(w) || day(w.createdAt);
+  if (date) cells.push(['DATE', date.replace(/-/g, '.')]);
+  const time = [d.runtime ? d.runtime + ' MIN' : '', stage && d.shows ? '第 ' + d.shows + ' 场' : '']
+    .filter(Boolean).join(' · ');
+  if (time) cells.push(['TIME', time]);
+  const venue = stage ? d.venue : (d.cinema || d.watchPlace);
+  const seat = stage ? d.seat : d.watchPlace;
+  if (venue) cells.push([stage ? 'THEATRE' : 'VENUE', venue]);
+  if (seat && seat !== venue) cells.push([stage ? 'SEAT' : 'FORMAT', seat]);
+  if (d.ticketPrice) cells.push(['PRICE', '¥' + d.ticketPrice]);
+  return cells;
+}
+
+function ticketStripHTML(w) {
+  const cells = ticketCells(w);
+  return cells.map(([label, value]) =>
+    '<div class="cd-tk-cell"><span>' + esc(label) + '</span><b>' + esc(String(value)) + '</b></div>').join('');
+}
+
+function tagNames(ids) {
+  return (ids || []).map((id) => (data.tags.find((t) => t.id === id) || {}).name).filter(Boolean);
+}
+
+function filled(v) {
+  return v !== undefined && v !== null && String(v).trim() !== '';
+}
+
+function fieldRows(w, extraSkip) {
+  const def = typeDef(w.type);
+  const d = detailsOf(w.id);
+  const keys = (def.fields || [])
+    .filter((k) => FIELDS[k] && !SKIP.has(k) && !(extraSkip && extraSkip.has(k)) && filled(d[k]))
+    .sort((a, b) => {
+      const ia = PRIORITY.indexOf(a);
+      const ib = PRIORITY.indexOf(b);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+    })
+    .slice(0, 6);
+  return keys.map((k) => {
+    const def2 = FIELDS[k];
+    let value = d[k];
+    if (Array.isArray(value)) value = value.join(' / ');
+    if (def2.t === 'date') value = day(value);
+    const label = (LABEL_OVERRIDE[def.group] || {})[k] || def2.l;
+    return [label, String(value), def2.t === 'date'];
+  });
+}
+
+function timeRows(w) {
+  const rows = [];
+  const ex = experiencesOf(w.id);
+  const first = ex[ex.length - 1];
+  const last = ex[0];
+  if (first && day(first.startDate)) rows.push(['开始', day(first.startDate), true]);
+  const done = finishedDate(w) || (statusBucket(workStatus(w)) === 'done' ? day(w.updatedAt) : '');
+  if (done) rows.push(['完成', done, true]);
+  else if (last && day(last.endDate)) rows.push(['最近', day(last.endDate), true]);
+  const d = detailsOf(w.id);
+  if (day(d.buyDate)) rows.push(['入手', day(d.buyDate), true]);
+  if (!rows.length) rows.push(['记录于', day(w.createdAt) || EMPTY, true]);
+  return rows;
+}
+
+/* ---------------- 弹窗 ---------------- */
+
+function ensure() {
+  if (dialog) return dialog;
+  dialog = document.createElement('div');
+  dialog.className = 'cd-dialog';
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.setAttribute('aria-label', '作品详情');
+  dialog.hidden = true;
+  dialog.innerHTML =
+    '<div class="cd-shell">' +
+      '<div class="cd-cover"><div class="cd-cover-frame"></div></div>' +
+      '<div class="cd-panel">' +
+        '<div class="cd-head"><div class="cd-chips" id="cdChips"></div>' +
+        '<button type="button" class="cd-close" id="cdClose" aria-label="关闭详情">' +
+        '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>' +
+        '</button></div>' +
+        '<h2 id="cdTitle"></h2>' +
+        '<p class="cd-orig" id="cdOrig"></p>' +
+        '<p class="cd-by" id="cdBy"></p>' +
+        '<div class="cd-marks" id="cdMarks"></div>' +
+        '<div class="cd-ticket" id="cdTicket" hidden></div>' +
+        '<dl class="cd-fields" id="cdFields"></dl>' +
+        '<section class="cd-section" id="cdExcerpts" hidden><h3>摘抄</h3><div id="cdExcerptBody"></div></section>' +
+        '<section class="cd-section" id="cdNote" hidden><h3>备注</h3><p></p></section>' +
+        '<section class="cd-section" id="cdSummary" hidden><h3>简介</h3><p></p></section>' +
+        '<div class="cd-tags" id="cdTags"></div>' +
+      '</div>' +
+    '</div>';
+  document.body.append(dialog);
+
+  dialog.querySelector('#cdClose').addEventListener('click', closeCardDetail);
+  dialog.addEventListener('pointerdown', (e) => {
+    if (e.target === dialog) closeCardDetail();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !dialog.classList.contains('is-on')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeCardDetail();
+  }, true);
+  return dialog;
+}
+
+function coverHTML(w) {
+  const cover = coverUrl(w);
+  if (cover) return '<img src="' + esc(cover) + '" alt="">';
+  return '<span class="cd-cover-ph" style="--cc:' + esc(coverColor(w.title)) + '">' + esc(initials(w.title)) + '</span>';
+}
+
+function quoteBlock(list) {
+  return list.map((e) =>
+    '<figure class="cd-quote"><blockquote>' + esc(e.content) + '</blockquote>' +
+    (e.insight ? '<figcaption>' + esc(e.insight) + '</figcaption>' : '') +
+    (e.author || day(e.date) ? '<span class="cd-quote-meta">' + esc([e.author, day(e.date || e.createdAt)].filter(Boolean).join(' · ')) + '</span>' : '') +
+    '</figure>').join('');
+}
+
+export function openCardDetail(workId) {
+  const w = getWork(workId);
+  if (!w) return;
+  const el = ensure();
+  const def = typeDef(w.type);
+  const d = detailsOf(w.id);
+
+  el.querySelector('.cd-cover-frame').innerHTML = coverHTML(w);
+
+  el.querySelector('#cdChips').innerHTML =
+    '<small>' + esc(def.label) + '</small>' +
+    '<span class="' + (statusBucket(workStatus(w)) === 'done' ? 'is-done' : '') + '">' + esc(statusText(w) || '—') + '</span>';
+
+  el.querySelector('#cdTitle').textContent = w.title || '';
+  const orig = el.querySelector('#cdOrig');
+  orig.textContent = w.originalTitle && w.originalTitle !== w.title ? w.originalTitle : '';
+  orig.hidden = !orig.textContent;
+  el.querySelector('#cdBy').textContent = [w.creator, w.year].filter(Boolean).join(' · ') || EMPTY;
+
+  /* 评分 + 进度 + 类型相关的「第几次」 */
+  const ex = latestExperience(w.id);
+  const prog = ex ? progressText(def, ex.progress) : '';
+  const marks = [];
+  if (Number(w.rating) > 0) {
+    marks.push('<div class="cd-mark"><b>★ ' + esc(ratingShort(w.rating)) + '</b><small>评分</small></div>');
+  }
+  if (prog) marks.push('<div class="cd-mark"><b>' + esc(prog) + '</b><small>进度</small></div>');
+  const exCount = experiencesOf(w.id).length;
+  if (exCount > 1) marks.push('<div class="cd-mark"><b>' + exCount + ' 次</b><small>' + esc(GROUP_HINT[def.group] || '记录') + '</small></div>');
+  const marksBox = el.querySelector('#cdMarks');
+  marksBox.innerHTML = marks.join('');
+  marksBox.hidden = !marks.length;
+
+  /* 右列字段：时间 + 该类型的专属几行 */
+  const isTicket = def.group === 'film' || def.group === 'stage';
+  const ticketBox = el.querySelector('#cdTicket');
+  const strip = isTicket ? ticketStripHTML(w) : '';
+  ticketBox.innerHTML = strip;
+  ticketBox.hidden = !strip;
+
+  /* 演出的日期已经在票根条里，字段区不再重复 */
+  const skip = def.group === 'stage' ? new Set([...TICKET_SKIP, 'releaseDate']) : TICKET_SKIP;
+  const rows = isTicket
+    ? fieldRows(w, skip)
+    : [].concat(timeRows(w), fieldRows(w));
+  const seen = new Set();
+  el.querySelector('#cdFields').innerHTML = rows.filter(([label]) => {
+    if (seen.has(label)) return false;
+    seen.add(label);
+    return true;
+  }).map(([label, value, isDate]) =>
+    '<div><dt>' + esc(label) + '</dt><dd' + (isDate ? ' class="is-date"' : '') + '>' + esc(value) + '</dd></div>').join('');
+
+  /* 摘抄：取这部作品最近的 2 条 */
+  const quos = excerpts.list()
+    .filter((e) => e.workId === w.id && !e.deletedAt)
+    .sort((a, b) => String(b.date || b.createdAt || '').localeCompare(String(a.date || a.createdAt || '')));
+  const exBox = el.querySelector('#cdExcerpts');
+  exBox.hidden = !quos.length;
+  if (quos.length) {
+    el.querySelector('#cdExcerptBody').innerHTML = quoteBlock(quos.slice(0, 2));
+    exBox.querySelector('h3').innerHTML = '摘抄' + (quos.length > 2 ? '<small>共 ' + quos.length + ' 条</small>' : '');
+  }
+
+  const note = String(w.note || '').trim();
+  const noteBox = el.querySelector('#cdNote');
+  noteBox.hidden = !note;
+  if (note) noteBox.querySelector('p').textContent = note;
+
+  const summary = String(w.summary || '').trim();
+  const sumBox = el.querySelector('#cdSummary');
+  sumBox.hidden = !summary;
+  if (summary) sumBox.querySelector('p').textContent = summary;
+
+  const tags = tagNames(w.tagIds);
+  const tagBox = el.querySelector('#cdTags');
+  tagBox.hidden = !tags.length;
+  tagBox.innerHTML = tags.map((t) => '<span>#' + esc(t) + '</span>').join('');
+
+  el.hidden = false;
+  el.classList.add('is-on');
+  document.body.classList.add('cd-locked');
+  el.querySelector('.cd-panel').scrollTop = 0;
+}
+
+export function closeCardDetail() {
+  if (!dialog || !dialog.classList.contains('is-on')) return;
+  dialog.hidden = true;
+  dialog.classList.remove('is-on');
+  document.body.classList.remove('cd-locked');
+}
+
+window.addEventListener('hashchange', () => closeCardDetail());

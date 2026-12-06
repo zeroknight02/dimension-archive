@@ -8,8 +8,8 @@
    这里只负责把三种外观接到次元簿的作品数据上，不改动其它页面。
    ========================================================== */
 
-import { getWork, coverUrl, detailsOf, latestExperience, workStatus, statusText } from '../../core/repo.js';
-import { FIELDS, typeDef } from '../../core/schema.js';
+import { getWork, coverUrl, detailsOf, latestExperience, workStatus, statusText, saveWork, saveReviewImage, imageUrl, deleteAttachments } from '../../core/repo.js';
+import { typeDef } from '../../core/schema.js';
 import { pref, go } from '../../core/state.js';
 import { esc, ratingShort, progressText, coverColor, initials } from '../../core/format.js';
 
@@ -80,6 +80,7 @@ function cardCode(w) {
 
 function specOf(w) {
   const kind = kindOf(w);
+  const d = detailsOf(w.id);
   const meta = [statusText(w) || workStatus(w),
     w.rating ? '★ ' + ratingShort(w.rating) : '',
     platformLabel(w)].filter(Boolean).join(' · ');
@@ -87,7 +88,8 @@ function specOf(w) {
     kind,
     gen: kind === 'ns2' ? 2 : 1,
     cover: coverUrl(w),
-    code: kind === 'ns1' || kind === 'ns2' ? cardCode(w) : '',
+    /* 填了「卡面编号」就印它，没填就按作品 id 生成一个稳定的 */
+    code: kind === 'ns1' || kind === 'ns2' ? (d.cardCode || cardCode(w)) : '',
     title: w.title || '',
     platform: platformLabel(w),
     meta,
@@ -151,7 +153,6 @@ export function bindCartridgeShelf(root, list) {
   if (!host) return;
   if (host.dataset.bound === '1') return;
   host.dataset.bound = '1';
-  closeCartridge();
 
   const type = host.dataset.type;
   const stage = host.querySelector('#ctStage');
@@ -215,9 +216,25 @@ export function bindCartridgeShelf(root, list) {
   nextBtn.addEventListener('click', () => activeShelf && activeShelf.select(activeShelf.target + 1));
 }
 
-/* ---------------- 详情 ---------------- */
+/* ---------------- 详情（版式对齐 NS Vault 的卡带详情） ---------------- */
 
-const state = { dialog: null, ns: null, box: null, work: null, mode: '' };
+const state = { dialog: null, ns: null, box: null, work: null };
+
+const MONEY = { CNY: '¥', JPY: '¥', USD: '$', EUR: '€', GBP: '£', HKD: 'HK$', TWD: 'NT$' };
+const EMPTY = '—';
+
+function moneyOf(d, key) {
+  const raw = d[key];
+  const n = Number(raw);
+  if (raw === '' || raw === null || raw === undefined || !isFinite(n) || n <= 0) return { text: EMPTY, cur: '' };
+  const cur = d.buyCurrency || 'CNY';
+  const num = (Math.round(n * 100) / 100).toLocaleString('zh-CN');
+  return { text: (MONEY[cur] || '') + num, cur };
+}
+
+function dayOf(v) {
+  return v ? String(v).slice(0, 10) : '';
+}
 
 function ensureDialog() {
   if (state.dialog) return state.dialog;
@@ -225,26 +242,34 @@ function ensureDialog() {
   dialog.className = 'ct-dialog';
   dialog.setAttribute('role', 'dialog');
   dialog.setAttribute('aria-modal', 'true');
-  dialog.setAttribute('aria-label', '实体详情');
+  dialog.setAttribute('aria-label', '卡带详情');
   dialog.hidden = true;
-  dialog.innerHTML = '<div class="ct-detail">' +
-    '<div class="ct-model-pane"><strong class="ct-model-label" id="ctPaneLabel">实体详情</strong>' +
-    '<div class="ct-model" id="ctModel" tabindex="0" aria-label="3D 实体：按住拖动旋转，双击复位">' +
-    '<span class="ct-status" id="ctStatus" role="status"></span></div>' +
-    '<span class="ct-model-code" id="ctCode"></span>' +
-    '<div class="ct-wear" id="ctWearBox"><span class="ct-wear-row"><label for="ctWear">磨损度预览</label>' +
-    '<output id="ctWearOut" for="ctWear">0%</output></span>' +
-    '<input id="ctWear" type="range" min="0" max="100" step="1" value="0" aria-valuetext="0%" disabled></div>' +
-    '</div>' +
-    '<div class="ct-info"><div class="ct-info-head"><div class="ct-chips" id="ctChips"></div>' +
-    '<button type="button" class="ct-close" id="ctClose" aria-label="关闭详情">' +
-    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>' +
-    '</button></div>' +
-    '<h2 id="ctName"></h2><p id="ctOrig"></p><p id="ctBy" class="ct-by"></p>' +
-    '<div class="ct-money" id="ctMoney" hidden><span>入手价</span><strong></strong></div>' +
-    '<dl id="ctFields"></dl><div class="ct-detail-actions">' +
-    '<button type="button" class="btn btn-ghost btn-sm" id="ctGoWork">打开作品档案</button></div>' +
-    '</div></div>';
+  dialog.innerHTML =
+    '<div class="ct-detail">' +
+      '<div class="ct-model-pane"><strong class="ct-model-label">卡带详情</strong>' +
+        '<div class="ct-model" id="ctModel" tabindex="0" aria-label="3D 实体：按住拖动旋转，双击复位">' +
+        '<span class="ct-status" id="ctStatus" role="status"></span></div>' +
+        '<span class="ct-model-code" id="ctCode"></span>' +
+        '<div class="ct-wear" id="ctWearBox"><span class="ct-wear-row"><label for="ctWear" id="ctWearLabel">磨损度</label>' +
+        '<output id="ctWearOut" for="ctWear">0%</output></span>' +
+        '<input id="ctWear" type="range" min="0" max="100" step="1" value="0" aria-valuetext="0%" disabled></div>' +
+      '</div>' +
+      '<div class="ct-info">' +
+        '<div class="ct-info-head"><div class="ct-chips" id="ctChips"></div>' +
+        '<button type="button" class="ct-close" id="ctClose" aria-label="关闭详情">' +
+        '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>' +
+        '</button></div>' +
+        '<h2 id="ctName"></h2>' +
+        '<p id="ctOrig"></p>' +
+        '<div class="ct-edition" id="ctEdition"></div>' +
+        '<div class="ct-money" id="ctMoney"><span class="ct-money-label" id="ctMoneyLabel">入手价</span>' +
+        '<div class="ct-money-value"><strong id="ctMoneyValue"></strong><small id="ctMoneyCur"></small></div></div>' +
+        '<dl id="ctFields"></dl>' +
+        '<section class="ct-section" id="ctRelease"></section>' +
+        '<section class="ct-section" id="ctAlbum"></section>' +
+        '<section class="ct-section" id="ctNote" hidden><h3>备注</h3><p></p></section>' +
+      '</div>' +
+    '</div>';
   document.body.append(dialog);
   state.dialog = dialog;
 
@@ -258,28 +283,86 @@ function ensureDialog() {
   dialog.addEventListener('pointerdown', (e) => {
     if (e.target === dialog) closeCartridge();
   });
-  dialog.querySelector('#ctGoWork').addEventListener('click', () => {
-    const w = state.work;
-    closeCartridge();
-    if (w) go('#/work/' + w.id);
+
+  /* 游戏相册：添加 / 移除截图，用的是次元簿自己的附件表 */
+  dialog.querySelector('#ctAlbum').addEventListener('change', async (e) => {
+    const input = e.target.closest('input[type=file]');
+    if (!input) return;
+    const files = [...(input.files || [])];
+    input.value = '';
+    if (!files.length || !state.work) return;
+    const w = getWork(state.work.id);
+    if (!w) return;
+    const shots = (w.shots || []).slice();
+    for (const file of files) {
+      try {
+        const img = await saveReviewImage(file);
+        if (img) shots.push({ id: img.id, caption: '' });
+      } catch (error) {
+        console.warn('截图保存失败', error);
+      }
+    }
+    await saveWork(Object.assign({}, w, { shots }), detailsOf(w.id));
+    state.work = getWork(w.id) || w;
+    paintAlbum(state.work);
+  });
+  dialog.querySelector('#ctAlbum').addEventListener('click', async (e) => {
+    const del = e.target.closest('[data-shot-del]');
+    if (!del || !state.work) return;
+    e.preventDefault();
+    const w = getWork(state.work.id);
+    if (!w) return;
+    const shots = (w.shots || []).filter((shot) => shot.id !== del.dataset.shotDel);
+    await saveWork(Object.assign({}, w, { shots }), detailsOf(w.id));
+    await deleteAttachments([del.dataset.shotDel]);
+    state.work = getWork(w.id) || w;
+    paintAlbum(state.work);
   });
   return dialog;
 }
 
-function rowsFor(w) {
+function rowHTML(label, value) {
+  return '<div><dt>' + esc(label) + '</dt><dd>' + esc(String(value || EMPTY)) + '</dd></div>';
+}
+
+function fieldsHTML(w) {
   const d = detailsOf(w.id);
   const ex = latestExperience(w.id);
-  const rows = [];
-  const push = (label, value) => { if (value) rows.push([label, value]); };
-  push((FIELDS.platforms || {}).l || '平台', d.platforms);
-  push('游戏类型', d.gameType);
-  push(typeDef(w.type).creator || '开发商', d.studio || w.creator);
-  push('游玩进度', ex ? progressText(typeDef(w.type), ex.progress) : '');
-  push('评分', w.rating ? '★ ' + ratingShort(w.rating) : '');
-  push('入手日期', d.buyDate);
-  push('购买渠道', d.purchaseChannel || d.source);
-  push('备注', w.note);
-  return rows;
+  const target = moneyOf(d, 'targetPrice');
+  const rows = [
+    ['目标价', target.text],
+    ['上架时间', dayOf(d.shelfDate) || dayOf(w.createdAt)],
+    ['购买日期', dayOf(d.buyDate)],
+    ['购买渠道', d.purchaseChannel || d.source || ''],
+    ['平台', d.platforms || platformLabel(w)],
+    ['游戏类型', d.gameType || ''],
+    ['游玩进度', ex ? progressText(typeDef(w.type), ex.progress) : ''],
+    ['评分', w.rating ? '★ ' + ratingShort(w.rating) : '']
+  ];
+  return rows.map(([label, value]) => rowHTML(label, value)).join('');
+}
+
+function releaseHTML(w) {
+  const d = detailsOf(w.id);
+  const date = dayOf(d.releaseDate) || dayOf(d.airStart) || '';
+  let html = '<h3>各地区发售日期</h3><dl>' + rowHTML('首发', date) + '</dl>';
+  if (d.link) {
+    html += '<a class="ct-source" href="' + esc(d.link) + '" target="_blank" rel="noopener noreferrer">查看发售来源 ↗</a>';
+  }
+  return html;
+}
+
+function paintAlbum(w) {
+  const host = state.dialog && state.dialog.querySelector('#ctAlbum');
+  if (!host || !w) return;
+  const shots = w.shots || [];
+  host.innerHTML = '<h3>游戏相册<small>' + (shots.length ? shots.length + ' 张' : '') + '</small></h3>' +
+    (shots.length
+      ? '<div class="ct-shots">' + shots.map((shot) =>
+        '<figure class="ct-shot"><img src="' + esc(imageUrl(shot.id)) + '" alt="" loading="lazy">' +
+        '<button type="button" class="ct-shot-del" data-shot-del="' + esc(shot.id) + '" aria-label="移除这张截图">×</button></figure>').join('') + '</div>'
+      : '<p class="ct-album-empty">还没有截图。可以放几张有纪念意义的画面。</p>') +
+    '<label class="ct-shot-add">＋ 添加截图<input type="file" accept="image/*" multiple hidden></label>';
 }
 
 export async function openCartridgeDetail(work) {
@@ -290,29 +373,42 @@ export async function openCartridgeDetail(work) {
   const spec = specOf(w);
   const isNS = spec.kind === 'ns1' || spec.kind === 'ns2';
   const mode = isNS ? 'ns' : 'box';
+  const d = detailsOf(w.id);
 
   dialog.dataset.kind = spec.kind;
   dialog.dataset.mode = mode;
-  dialog.querySelector('#ctPaneLabel').textContent = KIND_LABEL[spec.kind] + ' 详情';
   dialog.querySelector('#ctChips').innerHTML =
-    '<small>' + esc(typeDef(w.type).label) + '</small>' +
-    '<span>' + esc(statusText(w) || workStatus(w)) + '</span>' +
-    '<span class="ct-gen">' + esc(platformLabel(w) || KIND_LABEL[spec.kind]) + '</span>';
+    '<small>' + esc(KIND_LABEL[spec.kind]) + '</small>' +
+    '<span>' + esc(statusText(w) || workStatus(w)) + '</span>';
   dialog.querySelector('#ctName').textContent = w.title || '';
   const orig = dialog.querySelector('#ctOrig');
   orig.textContent = w.originalTitle && w.originalTitle !== w.title ? w.originalTitle : '';
   orig.hidden = !orig.textContent;
-  dialog.querySelector('#ctBy').textContent = [w.creator, w.year].filter(Boolean).join(' · ') || '—';
+
+  dialog.querySelector('#ctEdition').innerHTML =
+    '<p>' + esc(KIND_LABEL[spec.kind]) + (platformLabel(w) ? ' · ' + esc(platformLabel(w)) : '') + '</p>' +
+    (d.physicalEdition ? '<p>实体版本 · ' + esc(d.physicalEdition) + '</p>' : '') +
+    '<p class="ct-by">' + esc([w.creator, w.year].filter(Boolean).join(' · ') || EMPTY) + '</p>';
+
+  const money = moneyOf(d, 'buyPrice');
+  dialog.querySelector('#ctMoneyLabel').textContent = '入手价';
+  const moneyValue = dialog.querySelector('#ctMoneyValue');
+  moneyValue.textContent = money.text;
+  moneyValue.classList.toggle('is-empty', money.text === EMPTY);
+  dialog.querySelector('#ctMoneyCur').textContent = money.cur;
+
+  dialog.querySelector('#ctFields').innerHTML = fieldsHTML(w);
+  dialog.querySelector('#ctRelease').innerHTML = releaseHTML(w);
+  paintAlbum(w);
+
+  const note = String(w.note || '').trim();
+  const noteBox = dialog.querySelector('#ctNote');
+  noteBox.hidden = !note;
+  if (note) noteBox.querySelector('p').textContent = note;
+
   dialog.querySelector('#ctCode').textContent = spec.code || '';
   dialog.querySelector('#ctWearBox').hidden = !isNS;
-
-  const price = priceOf(w);
-  const money = dialog.querySelector('#ctMoney');
-  money.hidden = !price;
-  money.querySelector('strong').textContent = price;
-
-  dialog.querySelector('#ctFields').innerHTML = rowsFor(w).map(([label, value]) =>
-    '<div><dt>' + esc(label) + '</dt><dd>' + esc(String(value)) + '</dd></div>').join('');
+  dialog.querySelector('#ctWearLabel').textContent = isNS ? '磨损度' : '磨损度';
 
   dialog.hidden = false;
   dialog.classList.add('is-on');
@@ -406,27 +502,6 @@ export function destroyShelf() {
   activeShelf = null;
 }
 
-export function destroyCartridge() {
-  closeCartridge();
-  destroyShelf();
-  if (state.ns) {
-    try {
-      state.ns.observer?.disconnect();
-      state.ns.renderer.dispose();
-      state.ns.renderer.domElement.remove();
-    } catch (e) { /* 忽略 */ }
-    state.ns = null;
-  }
-  if (state.box) {
-    try { state.box.dispose(); } catch (e) { /* 忽略 */ }
-    state.box = null;
-  }
-  if (state.dialog) {
-    state.dialog.remove();
-    state.dialog = null;
-  }
-}
-
 window.addEventListener('hashchange', () => {
   if (state.dialog) closeCartridge();
   destroyShelf();
@@ -484,12 +559,6 @@ function load(url) {
 
 export function shellURL(gen) {
   return new URL(SHELL[gen === 2 ? 2 : 1], document.baseURI).href;
-}
-
-export function aspectOf(kind) {
-  if (kind === 'ps4' || kind === 'ps5') return SIZE.case.h / 672;
-  if (kind === 'card') return SIZE.card.h / 672;
-  return SIZE.cart.h / 672;
 }
 
 function roundRect(ctx, x, y, w, h, r) {

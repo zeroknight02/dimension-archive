@@ -249,7 +249,14 @@ const FIELD_LIST = [
   { k: 'toc', l: '目录', g: 'work', t: 'long' },
   { k: 'subPrice', l: '订阅价格', g: 'mine', t: 'num' },
   { k: 'subscribeFrom', l: '订阅起始', g: 'mine', t: 'date' },
-  { k: 'subscribeEnd', l: '订阅结束', g: 'mine', t: 'date' }
+  { k: 'subscribeEnd', l: '订阅结束', g: 'mine', t: 'date' },
+
+  /* 我的 · 实体收藏（卡带 / 盒装的详情页会用到） */
+  { k: 'physicalEdition', l: '实体版本', g: 'mine', ph: '初回限定 / 港版' },
+  { k: 'cardCode', l: '卡面编号', g: 'mine', ph: '卡带或盒背上的编号' },
+  { k: 'targetPrice', l: '目标价', g: 'mine', t: 'num' },
+  { k: 'buyCurrency', l: '币种', g: 'mine', t: 'select', o: ['CNY', 'JPY', 'USD', 'HKD', 'TWD', 'EUR', 'GBP'] },
+  { k: 'shelfDate', l: '上架日期', g: 'mine', t: 'date' }
 ];
 
 export const FIELDS = {};
@@ -292,8 +299,8 @@ const AUDIO_FIELDS = ['originalTitle', 'albumType', 'musicGenre', 'tracks', 'tra
 const GAME_FIELDS = ['originalTitle', 'releaseDate', 'gameType', 'platforms', 'engine', 'languages',
   'chineseSupport', 'dlcCount', 'onlinePlayers', 'difficulty', 'completionistHours', 'modSupport', 'vrSupport',
   'studio', 'publisher', 'composer', 'playTime', 'firstPlatform', 'achievementsTotal', 'controller', 'cloudSave',
-  'lastPlayed', 'collectibles', 'characters', 'saveNote', 'gameShots', 'buyPrice', 'buyDate', 'purchaseChannel',
-  'source', 'link'];
+  'lastPlayed', 'collectibles', 'characters', 'saveNote', 'gameShots', 'buyPrice', 'buyCurrency', 'targetPrice',
+  'buyDate', 'shelfDate', 'purchaseChannel', 'source', 'link', 'physicalEdition', 'cardCode'];
 
 const MAG_FIELDS = ['magName', 'originalTitle', 'publisher', 'editorInChief', 'issn', 'volumeNo', 'issueNo',
   'totalNo', 'editionNo', 'issueDate', 'editionType', 'toc', 'pages', 'price', 'binding', 'bookSize',

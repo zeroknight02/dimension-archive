@@ -104,7 +104,6 @@ export function parseBulk(text) {
 
 /* ---------------- 9.2 标签建议 ---------------- */
 
-const STOP = ['的', '之', '与', '和', '上', '下', '第', '部', '集', '卷', '版'];
 
 function suggestTags(w) {
   const out = [];

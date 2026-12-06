@@ -399,11 +399,15 @@ html[data-theme="light"] .ct-info p { color: rgba(20, 16, 40, .55); }
 .ct-info .ct-by { font-size: 12px; }
 .ct-info p[hidden] { display: none; }
 
-.ct-money { padding-top: 12px; display: grid; gap: 2px; }
+.ct-money { padding-top: 12px; display: grid; gap: 1px; }
+.ct-money-value { display: flex; align-items: baseline; gap: 8px; }
+.ct-money-value small { font-size: 12px; letter-spacing: .04em; opacity: .55; }
+html[data-theme="light"] .ct-money-value small { opacity: .45; }
 .ct-money[hidden] { display: none; }
 .ct-money span { font-size: 11px; color: rgba(255, 255, 255, .5); }
 html[data-theme="light"] .ct-money span { color: rgba(20, 16, 40, .5); }
-.ct-money strong { font-size: clamp(22px, 2.4vw, 30px); font-variant-numeric: tabular-nums; }
+.ct-money strong { font-size: clamp(22px, 2.4vw, 30px); font-variant-numeric: tabular-nums; font-weight: 650; }
+.ct-money strong.is-empty { font-size: 16px; font-weight: 500; opacity: .45; }
 
 .ct-info dl {
   margin: 18px 0 0;
@@ -430,7 +434,84 @@ html[data-theme="light"] .ct-info dt { color: rgba(20, 16, 40, .5); }
   white-space: pre-line;
 }
 
-.ct-detail-actions { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+.ct-edition { margin-top: 9px; padding-bottom: 12px; border-bottom: 1px solid rgba(255, 255, 255, .1); }
+html[data-theme="light"] .ct-edition { border-bottom-color: rgba(20, 16, 40, .09); }
+.ct-edition p { margin: 0 0 3px; font-size: 12px; }
+.ct-edition .ct-by { opacity: .62; }
+
+/* 分区：发售日期 / 游戏相册 / 备注 */
+.ct-section { margin-top: 16px; }
+.ct-section[hidden] { display: none; }
+.ct-section h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  color: rgba(255, 255, 255, .55);
+}
+html[data-theme="light"] .ct-section h3 { color: rgba(20, 16, 40, .52); }
+.ct-section h3 small { font-size: 10.5px; letter-spacing: 0; opacity: .7; font-weight: 500; }
+.ct-section > dl { margin: 0; padding: 0; border: 0; }
+.ct-section > dl div { padding: 7px 0; }
+.ct-section p { margin: 0; font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.ct-source {
+  display: inline-block;
+  margin-top: 8px;
+  font-size: 12px;
+  color: #A98BFF;
+  text-decoration: none;
+}
+.ct-source:hover { text-decoration: underline; }
+html[data-theme="light"] .ct-source { color: #6A45D0; }
+
+/* 游戏相册 */
+.ct-shots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.ct-shot {
+  position: relative;
+  margin: 0;
+  aspect-ratio: 16 / 10;
+  border-radius: 8px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, .05);
+}
+.ct-shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ct-shot-del {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, .55);
+  color: #fff;
+  font-size: 14px;
+  line-height: 19px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity .16s;
+}
+.ct-shot:hover .ct-shot-del { opacity: 1; }
+.ct-shot-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 9px;
+  padding: 5px 11px;
+  font-size: 12px;
+  border: 1px dashed rgba(255, 255, 255, .26);
+  border-radius: 9px;
+  color: rgba(255, 255, 255, .72);
+  cursor: pointer;
+}
+.ct-shot-add:hover { background: rgba(255, 255, 255, .07); }
+html[data-theme="light"] .ct-shot-add { border-color: rgba(20, 16, 40, .2); color: rgba(20, 16, 40, .62); }
+.ct-album-empty { font-size: 12px; opacity: .45; margin: 0; }
 
 
 /* ---------------- 盒装 / 标准卡的 3D 板 ---------------- */

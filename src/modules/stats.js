@@ -10,12 +10,6 @@ import { ui } from '../core/state.js';
 import { emptyState } from '../core/ui.js';
 import { esc, fmtHours, ratingShort } from '../core/format.js';
 
-function yearsOf() {
-  const set = new Set();
-  liveWorks().forEach((w) => { if (w.year) set.add(String(w.year)); });
-  return [...set].sort().reverse();
-}
-
 function hoursOf(w) {
   let h = 0;
   data.experiences.filter((e) => e.workId === w.id && !e.deletedAt).forEach((e) => {

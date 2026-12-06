@@ -9,7 +9,6 @@ import { saveWork, saveExperience, reviews, excerpts, saveTag, tagByName, putAtt
 import { TYPE_MAP, typeDef } from './schema.js';
 
 const LEGACY_DB = 'record_app_01_db';
-const LEGACY_STORES = ['records', 'attachments', 'metadata'];
 
 function openLegacy() {
   return new Promise((resolve) => {

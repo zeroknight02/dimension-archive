@@ -14,8 +14,10 @@ export class BoxViewer {
     this.paint = paint;
     this.coarse = matchMedia('(pointer: coarse)').matches;
     this.reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
-    this.yawAngle = 0;
-    this.pitchAngle = 0;
+    /* 静止时给一点角度，塑壳的厚度才看得出来（卡带是全 3D 模型，不需要） */
+    this.home = { yaw: -16, pitch: 3 };
+    this.yawAngle = this.home.yaw;
+    this.pitchAngle = this.home.pitch;
     this.token = 0;
     this.pixelWidth = 0;
 
@@ -65,12 +67,18 @@ export class BoxViewer {
 
     const reset = (animate) => {
       if (animate && !this.reduceMotion.matches) {
-        motion = { yaw: this.yawAngle, pitch: this.pitchAngle, start: performance.now(), duration: 320 };
+        motion = {
+          yaw: this.yawAngle - this.home.yaw,
+          pitch: this.pitchAngle - this.home.pitch,
+          start: performance.now(),
+          duration: 320
+        };
         this.step();
         return;
       }
       motion = null;
-      this.yawAngle = this.pitchAngle = 0;
+      this.yawAngle = this.home.yaw;
+      this.pitchAngle = this.home.pitch;
       apply();
     };
     this.reset = reset;
@@ -79,8 +87,8 @@ export class BoxViewer {
       if (!motion) return;
       const t = Math.min(1, Math.max(0, (performance.now() - motion.start) / motion.duration));
       const remain = (1 - t) ** 3;
-      this.yawAngle = motion.yaw * remain;
-      this.pitchAngle = motion.pitch * remain;
+      this.yawAngle = this.home.yaw + motion.yaw * remain;
+      this.pitchAngle = this.home.pitch + motion.pitch * remain;
       apply();
       if (t >= 1) motion = null;
       else requestAnimationFrame(this.step);
@@ -131,7 +139,7 @@ export class BoxViewer {
     const { clientWidth: w, clientHeight: h } = this.stage;
     if (!w || !h) return;
     const ratio = this.kind === 'ps4' || this.kind === 'ps5' ? 866 / 672 : this.kind === 'card' ? 860 / 672 : 992 / 672;
-    const height = Math.min(h * 0.82, w * 0.94 * ratio, 560);
+    const height = Math.min(h * 0.72, w * 0.86 * ratio, 520);
     const width = height / ratio;
     this.width = width;
     this.height = height;

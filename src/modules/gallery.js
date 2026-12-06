@@ -6,19 +6,12 @@
    11.4 专题导出：把专题排成一张图或一段 HTML
    ========================================================== */
 
-import { data, liveWorks, detailsOf, experiencesOf, coverUrl, getWork, topics, setting, saveSetting } from '../core/repo.js';
+import { data, liveWorks, detailsOf, coverUrl, getWork, topics, setting, saveSetting } from '../core/repo.js';
 import { typeDef } from '../core/schema.js';
 import { ui, go } from '../core/state.js';
 import { icon, toast, emptyState, confirmDialog } from '../core/ui.js';
 import { esc, initials, coverColor, ratingShort } from '../core/format.js';
 import { downloadBlob } from '../core/backup.js';
-
-function hoursOf(w) {
-  let h = 0;
-  experiencesOf(w.id).forEach((e) => { if (e.progress && e.progress.hours) h += Number(e.progress.hours) || 0; });
-  if (!h) h = Number(detailsOf(w.id).playTime) || 0;
-  return h;
-}
 
 export function galleryView() {
   const tab = (['hall', 'shelf3d', 'home', 'export'].indexOf(ui.route.id) >= 0) ? ui.route.id : (ui.galleryTab || 'hall');
