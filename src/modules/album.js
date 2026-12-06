@@ -13,6 +13,7 @@ import { pref, ui, go, isMobile } from '../core/state.js';
 import { icon, toast, openModal, emptyState, groupIcon } from '../core/ui.js';
 import { esc, ratingShort, initials, coverColor, progressText } from '../core/format.js';
 import { openNewTypeModal } from './extensions.js';
+import { cartridgeShelfHTML, bindCartridgeShelf, destroyShelf, cartModeOf, kindCounts } from './cartridge/index.js';
 
 /* ---------------- 配置 ---------------- */
 
@@ -391,25 +392,33 @@ export function albumBookView(type) {
   const total = Math.max(1, Math.ceil(list.length / m.perView));
   const pos = cfg.pos[t] || 0;
   const page = Math.min(Math.max(0, pos), total - 1);
+  /* 卡带模式只属于游戏互动这一大类，且只影响本册 */
+  const cart = def.group === 'game' && cartModeOf(t);
   ui.album = { type: t, page };
 
   let html = '<header class="page-head bk-head">' +
     '<div class="head-left"><button class="icon-btn" data-action="go" data-to="#/album" aria-label="返回收藏册">' + icon('back', 20) + '</button>' +
-    '<div><p class="eyebrow">' + list.length + ' 张 · 第 ' + (page + 1) + ' / ' + total + ' 翻</p>' +
+    '<div><p class="eyebrow">' + list.length + (cart ? ' 件 · 实体陈列' : ' 张 · 第 ' + (page + 1) + ' / ' + total + ' 翻') + '</p>' +
     '<h1 class="page-title">' + esc(def.label) + '</h1></div></div>' +
     '<div class="head-actions">' +
     '<button class="icon-btn" data-action="album-settings" data-value="' + t + '" aria-label="册子设置">' + icon('gear', 18) + '</button>' +
     '<button class="icon-btn" data-action="yearbook-open" data-value="' + t + '" aria-label="年度档案">' + icon('stamp', 19) + '</button>' +
     '</div></header>';
 
-  html += '<div class="bk-bar"><span>' + (cfg.order === 'new' ? '最新优先' : '顺序入册') +
-    ' · 每页 ' + m.per + ' 张' + (m.single ? '' : ' · 双页') + '</span>' +
-    '<span>' + (isTicketType(t) ? (ticketMode(t) ? '票根模式' : '卡片模式') : '卡片模式') + '</span></div>';
+  html += '<div class="bk-bar"><span>' + (cart
+    ? '实体陈列 · 共 ' + list.length + ' 件'
+    : (cfg.order === 'new' ? '最新优先' : '顺序入册') +
+      ' · 每页 ' + m.per + ' 张' + (m.single ? '' : ' · 双页')) +
+    '</span>' +
+    '<span>' + (cart ? kindCounts(list)
+      : (isTicketType(t) ? (ticketMode(t) ? '票根模式' : '卡片模式') : '卡片模式')) + '</span></div>';
 
   if (!list.length) {
     return html + emptyState('·', '这一册还没有内容', '记一条' + def.label + '，它就会入册。',
       '<button class="btn btn-primary btn-sm" data-action="new-work" data-value="' + t + '">＋ 记录一条</button>');
   }
+
+  if (cart) return html + cartridgeShelfHTML(t, list);
 
   html += '<div class="bk' + (m.single ? ' is-single' : '') + (m.tMode ? ' is-ticket' : '') + '" id="bk" data-album="' + cfg.style + '" data-type="' + t + '">' +
     '<div class="bk-spread">' +
@@ -493,6 +502,19 @@ function renderBook() {
   view.innerHTML = '<div class="page">' + albumBookView(type) + '</div>';
   window.scrollTo(0, y);
   maybeInsert();
+  bindCartridge(view);
+}
+
+/* 卡带模式：陈列架需要在 HTML 落地之后单独挂一次 */
+export function bindCartridge(view) {
+  const host = view || document.getElementById('view');
+  if (!host) return;
+  const t = ui.album && ui.album.type;
+  if (!t || !TYPE_MAP[t] || TYPE_MAP[t].group !== 'game' || !cartModeOf(t)) {
+    destroyShelf();
+    return;
+  }
+  bindCartridgeShelf(host, bookList(t));
 }
 
 /* ---------------- 音效（WebAudio 合成，无外部资源） ---------------- */
@@ -822,11 +844,19 @@ export function openAlbumSettings(type) {
         ['card', '标准卡', !ticketMode(t)]
       ])
       : '') +
+    (typeDef(t).group === 'game'
+      ? row('cart', '本册显示', [
+        ['card', '卡片模式', !cartModeOf(t)],
+        ['cart', '实体陈列', cartModeOf(t)]
+      ])
+      : '') +
     '</div>';
 
   openModal({
     title: '册子设置',
-    desc: typeDef(t).label + ' · 只影响收藏册的翻阅方式',
+    desc: typeDef(t).group === 'game'
+      ? typeDef(t).label + ' · 实体陈列按平台自动装成 NS 卡带 / PS 盒装 / 标准卡'
+      : typeDef(t).label + ' · 只影响收藏册的翻阅方式',
     body,
     actions: [{ label: '完成', value: null, variant: 'primary' }]
   });
@@ -889,6 +919,18 @@ export const actions = {
   'album-set': (el) => {
     const key = el.dataset.key;
     const val = el.dataset.value;
+    if (key === 'cart') {
+      const t = ui.album.type || (liveWorks()[0] && liveWorks()[0].type) || 'game';
+      const map = Object.assign({}, pref('album.cart') || {});
+      map[t] = val;
+      pref('album.cart', map);
+      document.querySelectorAll('[data-action="album-set"][data-key="cart"]').forEach((b) => {
+        b.classList.toggle('is-on', b.dataset.value === val);
+      });
+      if (ui.route.name === 'album' && ui.route.id) renderBook();
+      else emit();
+      return;
+    }
     if (key === 'ticket') {
       const t = ui.album.type || (liveWorks()[0] && liveWorks()[0].type) || 'movie';
       const map = Object.assign({}, pref('album.ticket') || {});

@@ -17,7 +17,7 @@ import { decorateSelects } from './../core/options.js';
 import { homeView, actions as homeActions } from './../modules/dashboard.js';
 import { worksView, workDetailView, worksSplitView, isSplit, paintWorks, actions as worksActions } from './../modules/works.js';
 import { workFormView, bindWorkForm, actions as formActions } from './../modules/workForm.js';
-import { albumView, albumBookView, bindShelfDrag, maybeInsert, actions as albumActions } from './../modules/album.js';
+import { albumView, albumBookView, bindShelfDrag, maybeInsert, bindCartridge, actions as albumActions } from './../modules/album.js';
 import { yearbookView, actions as yearbookActions } from './../modules/yearbook.js';
 import { experiencesView, actions as expActions } from './../modules/experiences.js';
 import { collectionsView, actions as collActions } from './../modules/collections.js';
@@ -260,6 +260,7 @@ function afterRender() {
   if (r.name === 'album' && r.id) {
     bindBookSwipe();
     maybeInsert();
+    bindCartridge(document.getElementById('view'));
   }
   if (r.name === 'settings') paintStorage();
   if (r.name === 'graph') bindGraph(document.getElementById('view'));
