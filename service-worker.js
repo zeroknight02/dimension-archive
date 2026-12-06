@@ -9,7 +9,7 @@
    4. 不在用户编辑过程中强制刷新，新版本等待用户点「刷新」。
    ========================================================== */
 
-const VERSION = 'v16';
+const VERSION = 'v18';
 const CACHE = 'dimension-archive-' + VERSION;
 
 /* 核心文件：缺一个就用不了，必须全部成功 */
@@ -67,6 +67,25 @@ const CORE = [
   './src/modules/periodicals.js',
   './src/modules/music.js',
   './src/modules/notes.js',
+  './src/styles/cartridge.css',
+  './src/modules/cartridge/index.js',
+  './src/modules/cartridge/face.js',
+  './src/modules/cartridge/shelf.js',
+  './src/modules/cartridge/viewer.js',
+  './src/modules/cartridge/wear.js',
+  './src/modules/cartridge/box.js',
+  './src/vendor/three/three.module.min.js',
+  './src/vendor/three/three.core.min.js',
+  './src/vendor/three/loaders/GLTFLoader.js',
+  './src/vendor/three/utils/BufferGeometryUtils.js',
+  './src/vendor/three/libs/meshopt_decoder.module.js',
+  './assets/cartridge/shell1.webp',
+  './assets/cartridge/shell2.webp',
+  './assets/cartridge/gloss.png',
+  './assets/cartridge/LICENSE-NSVault.txt',
+  './assets/cartridge/sounds/open-card.wav',
+  './assets/cartridge/sounds/close-card.wav',
+  './assets/cartridge/sounds/shelf-step.wav',
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
   './assets/icons/brand-96.png',
