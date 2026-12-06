@@ -12,17 +12,10 @@ import { getWork, coverUrl, detailsOf, latestExperience, workStatus, statusText 
 import { FIELDS, typeDef } from '../../core/schema.js';
 import { pref, go } from '../../core/state.js';
 import { esc, ratingShort, progressText, coverColor, initials } from '../../core/format.js';
-import { faceElement, paintFace, shellURL } from './face.js';
-import { CartShelf } from './shelf.js';
 
 const CT_BASE = 'assets/cartridge/';
 
 /* ---------------- 偏好 ---------------- */
-
-export function cartModeOf(type) {
-  const map = pref('album.cart') || {};
-  return map[type] === 'cart';
-}
 
 function wearMap() {
   return Object.assign({}, pref('album.ctWear') || {});
@@ -87,6 +80,9 @@ function cardCode(w) {
 
 function specOf(w) {
   const kind = kindOf(w);
+  const meta = [statusText(w) || workStatus(w),
+    w.rating ? '★ ' + ratingShort(w.rating) : '',
+    platformLabel(w)].filter(Boolean).join(' · ');
   return {
     kind,
     gen: kind === 'ns2' ? 2 : 1,
@@ -94,6 +90,7 @@ function specOf(w) {
     code: kind === 'ns1' || kind === 'ns2' ? cardCode(w) : '',
     title: w.title || '',
     platform: platformLabel(w),
+    meta,
     tone: coverColor(w.title || ''),
     initial: initials(w.title || '')
   };
@@ -142,7 +139,9 @@ export function cartridgeShelfHTML(type, list) {
     '<button type="button" class="btn btn-ghost btn-sm" id="ctWork">作品档案</button></div>' +
     '<div class="ct-nav"><button type="button" class="ct-arrow" id="ctPrev" aria-label="上一件">‹</button>' +
     '<button type="button" class="ct-arrow" id="ctNext" aria-label="下一件">›</button></div>' +
-    '</div></div>';
+    '</div>' +
+    /* 新作品入册的演出沿用收藏册那一套 */
+    '<div class="book-ins" id="book-ins"></div></div>';
 }
 
 let activeShelf = null;
@@ -336,7 +335,7 @@ export async function openCartridgeDetail(work) {
       if (state.ns) state.ns.close();
       const { BoxViewer } = await import('./box.js');
       if (state.work !== w || !dialog.classList.contains('is-on')) return;
-      if (!state.box) state.box = new BoxViewer(stage, { kind: spec.kind });
+      if (!state.box) state.box = new BoxViewer(stage, { kind: spec.kind, paint: paintFace });
       await state.box.show(spec);
       if (state.work !== w) return;
       status.textContent = '';
@@ -432,3 +431,817 @@ window.addEventListener('hashchange', () => {
   if (state.dialog) closeCartridge();
   destroyShelf();
 });
+
+/* ==========================================================
+   卡面绘制
+   三种卡面按平台自动切换：
+   · NS / NS2 卡带 —— 移植自 NS Vault（MIT，© 2026 GuLu-Mi）
+     的 card-face.js：同一张外壳模板、同一套贴纸几何、同一行编号
+   · PS4 / PS5 盒装 —— 蓝色塑壳 + 白色/深蓝顶部横带 + 满版封面
+   · 其他平台 —— 次元簿自己的标准卡
+   不改动任何其它页面的渲染。
+   ========================================================== */
+
+const BASE = 'assets/cartridge/';
+const SHELL = { 1: BASE + 'shell1.webp', 2: BASE + 'shell2.webp' };
+
+/* 各形态的画布尺寸（672 为统一宽度基准） */
+const SIZE = {
+  cart: { h: 992 },
+  case: { h: 866 },   /* 13.5 × 17.4 cm 的蓝光盒 */
+  card: { h: 860 }
+};
+
+/* 卡带贴纸窗口（NS Vault 的模板坐标） */
+const ART = { x: 48, y: 71, w: 576, h: 718, r: 27, wrap: 804 };
+
+const images = new Map();
+
+function readImage(url) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.decoding = 'async';
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('卡面图片加载失败'));
+    image.src = url;
+  });
+}
+
+function load(url) {
+  let ready = images.get(url);
+  if (ready) {
+    images.delete(url);
+  } else {
+    ready = readImage(url).catch((error) => {
+      if (images.get(url) === ready) images.delete(url);
+      throw error;
+    });
+  }
+  images.set(url, ready);
+  if (images.size > 24) images.delete(images.keys().next().value);
+  return ready;
+}
+
+export function shellURL(gen) {
+  return new URL(SHELL[gen === 2 ? 2 : 1], document.baseURI).href;
+}
+
+export function aspectOf(kind) {
+  if (kind === 'ps4' || kind === 'ps5') return SIZE.case.h / 672;
+  if (kind === 'card') return SIZE.card.h / 672;
+  return SIZE.cart.h / 672;
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, r);
+    return;
+  }
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+/* 比例不合时先铺一层自己的虚化底，再整幅放进去（NS Vault 的画法） */
+function drawFit(ctx, image, box, s, dim) {
+  const iw = image.naturalWidth || image.width;
+  const ih = image.naturalHeight || image.height;
+  if (!iw || !ih) return;
+  const W = box.w * s;
+  const H = box.h * s;
+  const fill = Math.max(W / iw, H / ih);
+  const fit = Math.min(W / iw, H / ih);
+  if (fill > fit * 1.005) {
+    const soft = document.createElement('canvas');
+    soft.width = 12;
+    soft.height = 15;
+    const bg = soft.getContext('2d');
+    if (bg) {
+      bg.drawImage(image, (W - iw * fill) / 2 * 12 / W, (H - ih * fill) / 2 * 15 / H,
+        iw * fill * 12 / W, ih * fill * 15 / H);
+      ctx.drawImage(soft, box.x * s, box.y * s, W, H);
+      ctx.fillStyle = dim || 'rgba(0,0,0,.34)';
+      ctx.fillRect(box.x * s, box.y * s, W, H);
+    }
+  }
+  ctx.drawImage(image, (box.x + box.w / 2) * s - iw * fit / 2, (box.y + box.h / 2) * s - ih * fit / 2, iw * fit, ih * fit);
+}
+
+function writeTitle(ctx, text, opts) {
+  const { s, size, x, bottom, max, color, weight } = opts;
+  ctx.fillStyle = color || '#fff7e6';
+  ctx.textBaseline = 'bottom';
+  const setFont = (px) => {
+    ctx.font = (weight || 600) + ' ' + Math.round(px * s) + 'px system-ui, -apple-system, "PingFang SC", sans-serif';
+  };
+  setFont(size);
+  const limit = max * s;
+  let px = size;
+  if (ctx.measureText(text).width > limit) {
+    px = Math.max(size * 0.6, size * limit / ctx.measureText(text).width);
+    setFont(px);
+  }
+  const lines = [''];
+  for (const token of String(text).match(/[^\s\u3000-\u9fff\uac00-\ud7af]+\s*|./gu) || []) {
+    const last = lines.length - 1;
+    if (lines.length === 1 && lines[last] && ctx.measureText(lines[last] + token).width > limit) lines.push(token.trimStart());
+    else lines[last] += token;
+  }
+  let y = bottom * s;
+  for (const line of lines.reverse()) {
+    ctx.fillText(line.trim(), x * s, y, limit);
+    y -= px * 1.12 * s;
+  }
+}
+
+function createCanvas(width, height) {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(96, Math.round(width));
+  canvas.height = Math.round(canvas.width * height / 672);
+  const ctx = canvas.getContext('2d');
+  if (ctx) ctx.imageSmoothingQuality = 'high';
+  return { canvas, ctx };
+}
+
+/* ---------------- NS 卡带 ---------------- */
+
+async function paintCartridge(spec, width) {
+  const gen = spec.gen === 2 ? 2 : 1;
+  const shell = await load(shellURL(gen)).catch(() => null);
+  const art = spec.cover ? await load(spec.cover).catch(() => null) : null;
+  const { canvas, ctx } = createCanvas(width, SIZE.cart.h);
+  if (!ctx) return null;
+  const s = canvas.width / 672;
+
+  if (shell) ctx.drawImage(shell, 0, 0, canvas.width, canvas.height);
+  if (!shell || (!art && spec.title)) {
+    ctx.fillStyle = gen === 2 ? '#bc1634' : '#302f32';
+    ctx.beginPath(); roundRect(ctx, 4 * s, 4 * s, 664 * s, 984 * s, 76 * s); ctx.fill();
+    ctx.fillStyle = '#1a191a';
+    ctx.beginPath(); roundRect(ctx, ART.x * s, ART.y * s, ART.w * s, ART.wrap * s, ART.r * s); ctx.fill();
+  }
+
+  if (art) {
+    ctx.save();
+    ctx.beginPath();
+    roundRect(ctx, ART.x * s, ART.y * s, ART.w * s, ART.wrap * s, ART.r * s);
+    ctx.clip();
+    ctx.beginPath();
+    ctx.rect(ART.x * s, ART.y * s, ART.w * s, ART.h * s);
+    ctx.clip();
+    drawFit(ctx, art, ART, s);
+    ctx.restore();
+  } else if (spec.title) {
+    /* 没有封面就贴一张素色标签纸，比留一块黑面更像实体卡带 */
+    ctx.save();
+    ctx.beginPath();
+    roundRect(ctx, ART.x * s, ART.y * s, ART.w * s, ART.h * s, ART.r * s);
+    ctx.clip();
+    const paper = ctx.createLinearGradient(0, ART.y * s, 0, (ART.y + ART.h) * s);
+    paper.addColorStop(0, '#F2EEE3');
+    paper.addColorStop(1, '#DFD9CB');
+    ctx.fillStyle = paper;
+    ctx.fillRect(ART.x * s, ART.y * s, ART.w * s, ART.h * s);
+    writeTitle(ctx, spec.title, { s, size: 54, x: 74, bottom: 520, max: 524, color: '#2B2721' });
+    ctx.restore();
+  }
+
+  if (spec.code) {
+    ctx.font = '500 ' + Math.round(35 * s) + 'px ui-monospace, Consolas, monospace';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f0f0f0';
+    ctx.fillText(spec.code, 336 * s, 832 * s, 552 * s);
+    ctx.textAlign = 'left';
+  }
+  canvas.missingArtwork = !art && !!spec.cover;
+  return canvas;
+}
+
+/* ---------------- PS4 / PS5 盒装 ---------------- */
+
+const PS5_BLUE = ['#2a63e8', '#0d33ad'];
+const PS4_BLUE = ['#2358d8', '#0a2c96'];
+
+function paintPSMark(ctx, s, x, y, size, color, num) {
+  /* PlayStation 风格的 PS 记号 + 代数：小尺寸下也认得出来 */
+  ctx.fillStyle = color;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.save();
+  ctx.translate(x * s, y * s);
+  ctx.transform(1, 0, -0.12, 1, 0, 0);
+  ctx.font = '700 ' + Math.round(size * s) + 'px "Arial Narrow", Arial, system-ui, sans-serif';
+  ctx.fillText('PS', 0, 0);
+  const width = ctx.measureText('PS').width / s;
+  ctx.restore();
+  ctx.font = '700 ' + Math.round(size * 0.9 * s) + 'px system-ui, Arial, sans-serif';
+  ctx.fillText(String(num), (x + width + size * 0.06) * s, y * s);
+  ctx.textAlign = 'left';
+}
+
+async function paintCase(spec, width) {
+  const ps5 = spec.kind !== 'ps4';
+  const art = spec.cover ? await load(spec.cover).catch(() => null) : null;
+  const { canvas, ctx } = createCanvas(width, SIZE.case.h);
+  if (!ctx) return null;
+  const s = canvas.width / 672;
+  const H = SIZE.case.h;
+  const r = 16;
+  const border = 13;
+  const band = 74;
+  const blue = ps5 ? PS5_BLUE : PS4_BLUE;
+
+  ctx.save();
+  ctx.beginPath();
+  roundRect(ctx, 0, 0, 672 * s, H * s, r * s);
+  ctx.clip();
+
+  /* 塑壳本体 */
+  const plastic = ctx.createLinearGradient(0, 0, 672 * s, H * s);
+  plastic.addColorStop(0, blue[0]);
+  plastic.addColorStop(1, blue[1]);
+  ctx.fillStyle = plastic;
+  ctx.fillRect(0, 0, 672 * s, H * s);
+
+  /* 顶部横带 */
+  ctx.fillStyle = ps5 ? '#f7f8fa' : '#003791';
+  ctx.fillRect(border * s, border * s, (672 - border * 2) * s, band * s);
+  paintPSMark(ctx, s, border + 24, border + band / 2 + 1, 38, ps5 ? '#14151a' : '#ffffff', ps5 ? 5 : 4);
+  ctx.fillStyle = ps5 ? 'rgba(20,21,26,.42)' : 'rgba(255,255,255,.6)';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.font = '600 ' + Math.round(15 * s) + 'px system-ui, sans-serif';
+  ctx.fillText('PlayStation', (672 - border - 20) * s, (border + band / 2) * s);
+  ctx.textAlign = 'left';
+
+  /* 封面 */
+  const artBox = { x: border, y: border + band, w: 672 - border * 2, h: H - border * 2 - band };
+  if (art) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(artBox.x * s, artBox.y * s, artBox.w * s, artBox.h * s);
+    ctx.clip();
+    drawFit(ctx, art, artBox, s, 'rgba(0,0,0,.25)');
+    ctx.restore();
+  } else {
+    ctx.fillStyle = ps5 ? '#0b1d5e' : '#0a1c4f';
+    ctx.fillRect(artBox.x * s, artBox.y * s, artBox.w * s, artBox.h * s);
+    writeTitle(ctx, spec.title || '', {
+      s, size: 54, x: artBox.x + 26, bottom: artBox.y + artBox.h * 0.82, max: artBox.w - 52, color: '#eef2ff'
+    });
+  }
+
+  /* 塑壳反光与内阴影 */
+  const sheen = ctx.createLinearGradient(0, 0, 672 * s * 0.42, 0);
+  sheen.addColorStop(0, 'rgba(255,255,255,.28)');
+  sheen.addColorStop(0.55, 'rgba(255,255,255,.06)');
+  sheen.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(0, 0, 672 * s * 0.42, H * s);
+  ctx.fillStyle = 'rgba(0,0,0,.16)';
+  ctx.fillRect(border * s, (border + band) * s, (672 - border * 2) * s, 2 * s);
+
+  const edges = ctx.createLinearGradient(0, 0, 0, H * s);
+  edges.addColorStop(0, 'rgba(0,0,0,.18)');
+  edges.addColorStop(0.06, 'rgba(0,0,0,0)');
+  edges.addColorStop(0.94, 'rgba(0,0,0,0)');
+  edges.addColorStop(1, 'rgba(0,0,0,.24)');
+  ctx.fillStyle = edges;
+  ctx.fillRect(0, 0, 672 * s, H * s);
+  ctx.restore();
+
+  ctx.strokeStyle = 'rgba(255,255,255,.22)';
+  ctx.lineWidth = Math.max(1, 1.2 * s);
+  ctx.beginPath();
+  roundRect(ctx, 0.6 * s, 0.6 * s, 672 * s - 1.2 * s, H * s - 1.2 * s, r * s);
+  ctx.stroke();
+
+  canvas.missingArtwork = !art && !!spec.cover;
+  return canvas;
+}
+
+/* ---------------- 其他平台：卡片 ---------------- */
+
+/* 与收藏册里的标准卡同一套信息层级：封面在上，标题、状态行在下 */
+async function paintCardKind(spec, width) {
+  const art = spec.cover ? await load(spec.cover).catch(() => null) : null;
+  const { canvas, ctx } = createCanvas(width, SIZE.card.h);
+  if (!ctx) return null;
+  const s = canvas.width / 672;
+  const H = SIZE.card.h;
+  const r = 24;
+  const box = { x: 18, y: 18, w: 636, h: 640 };
+
+  ctx.save();
+  ctx.beginPath();
+  roundRect(ctx, 0, 0, 672 * s, H * s, r * s);
+  ctx.clip();
+  ctx.fillStyle = '#191527';
+  ctx.fillRect(0, 0, 672 * s, H * s);
+
+  /* 封面 */
+  ctx.save();
+  ctx.beginPath();
+  roundRect(ctx, box.x * s, box.y * s, box.w * s, box.h * s, 14 * s);
+  ctx.clip();
+  if (art) {
+    drawFit(ctx, art, box, s, 'rgba(0,0,0,.3)');
+  } else {
+    const base = ctx.createLinearGradient(0, box.y * s, 672 * s, (box.y + box.h) * s);
+    base.addColorStop(0, spec.tone || '#2a2240');
+    base.addColorStop(1, '#171226');
+    ctx.fillStyle = base;
+    ctx.fillRect(box.x * s, box.y * s, box.w * s, box.h * s);
+    const mark = String(spec.initial || spec.title || '·').slice(0, 1);
+    ctx.fillStyle = 'rgba(255,255,255,.18)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '700 ' + Math.round(200 * s) + 'px system-ui, "PingFang SC", sans-serif';
+    ctx.fillText(mark, (box.x + box.w / 2) * s, (box.y + box.h / 2) * s);
+    ctx.textAlign = 'left';
+  }
+  ctx.restore();
+
+  /* 标题与状态行 */
+  const textTop = box.y + box.h + 6;
+  writeTitle(ctx, spec.title || '', {
+    s, size: 40, x: box.x, bottom: textTop + 60, max: box.w, color: '#F3EFFF'
+  });
+  if (spec.meta) {
+    ctx.fillStyle = 'rgba(242,238,255,.54)';
+    ctx.font = '500 ' + Math.round(23 * s) + 'px system-ui, sans-serif';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(spec.meta, box.x * s, (textTop + 96) * s, box.w * s);
+  }
+  ctx.restore();
+
+  ctx.strokeStyle = 'rgba(255,255,255,.13)';
+  ctx.lineWidth = Math.max(1, 1.1 * s);
+  ctx.beginPath();
+  roundRect(ctx, 0.6 * s, 0.6 * s, 672 * s - 1.2 * s, H * s - 1.2 * s, r * s);
+  ctx.stroke();
+
+  canvas.missingArtwork = !art && !!spec.cover;
+  return canvas;
+}
+
+/* ---------------- 对外 ---------------- */
+
+export function paintFace(spec, width) {
+  const kind = spec.kind || 'ns1';
+  if (kind === 'ps4' || kind === 'ps5') return paintCase(spec, width);
+  if (kind === 'card') return paintCardKind(spec, width);
+  return paintCartridge(spec, width);
+}
+
+/* ---------------- 卡面元素 ---------------- */
+
+const visible = new IntersectionObserver((entries) => {
+  for (const { target, isIntersecting } of entries) {
+    const face = target.face;
+    if (!face) continue;
+    face.visible = isIntersecting;
+    if (isIntersecting) face.draw();
+    else face.release();
+  }
+}, { rootMargin: '160px' });
+
+const sizes = new ResizeObserver((entries) => {
+  for (const { target } of entries) {
+    const face = target.face;
+    if (face && face.visible) face.draw();
+  }
+});
+
+export class CardFace {
+  constructor(spec) {
+    this.el = document.createElement('div');
+    this.el.className = 'ct-face';
+    this.el.face = this;
+    this.spec = spec;
+    this.token = 0;
+    this.retries = 0;
+  }
+  connectedCallback() {
+    visible.observe(this.el);
+    sizes.observe(this.el);
+  }
+  setSpec(spec, redraw) {
+    this.spec = spec;
+    if (redraw === false) return;
+    this.pixelWidth = 0;
+    if (this.el.isConnected && this.visible) this.draw();
+  }
+  release() {
+    clearTimeout(this.retry);
+    this.retries = this.pixelWidth = 0;
+    this.token++;
+    this.el.replaceChildren();
+  }
+  retryDraw(token) {
+    if (this.retries >= 2) return;
+    this.retry = setTimeout(() => {
+      if (token === this.token && this.el.isConnected && this.visible) {
+        this.pixelWidth = 0;
+        this.draw();
+      }
+    }, 300 * ++this.retries);
+  }
+  async draw() {
+    if (!this.spec || !this.el.clientWidth) return;
+    const pixels = Math.ceil(this.el.clientWidth * devicePixelRatio);
+    const width = Math.min(1344, Math.max(360, Math.ceil(pixels * 1.2)));
+    if (width === this.pixelWidth) return;
+    this.pixelWidth = width;
+    const token = ++this.token;
+    try {
+      const canvas = await paintFace(this.spec, width);
+      if (token !== this.token) return;
+      if (!canvas) { this.pixelWidth = 0; return; }
+      this.el.replaceChildren(canvas);
+      if (canvas.missingArtwork) this.retryDraw(token);
+      else this.retries = 0;
+    } catch (error) {
+      if (token !== this.token) return;
+      this.pixelWidth = 0;
+      if (!this.el.firstChild && this.spec.cover) {
+        const fallback = document.createElement('span');
+        fallback.className = 'ct-face-fallback';
+        const img = document.createElement('img');
+        img.alt = '';
+        img.loading = 'lazy';
+        img.src = this.spec.cover;
+        img.onerror = () => img.remove();
+        fallback.append(img);
+        this.el.replaceChildren(fallback);
+      }
+      this.retryDraw(token);
+    }
+  }
+}
+
+export function faceElement(spec) {
+  const face = new CardFace(spec);
+  face.el.setAttribute('aria-hidden', 'true');
+  return face;
+}
+
+/* ==========================================================
+   陈列架
+   陈列架的滑动、阻尼、扇形透视、悬停倾斜、光栅反光
+   移植自 NS Vault（MIT，© 2026 GuLu-Mi）的 shelf.js / card-gloss.js，
+   距离单位仍是「一张卡」，与桌面版陈列架一致。
+   ========================================================== */
+
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+
+/* ---------------- 光栅反光 ---------------- */
+
+export function bindGloss(surface, hitTest, { touch = false } = {}) {
+  let lit;
+  let press;
+  let holdTimer;
+  let skipClick = false;
+  const holdMs = 240;
+
+  function clear() {
+    if (lit) lit.classList.remove('ct-gloss-lit');
+    lit = null;
+  }
+  function illuminate(face, event, finger) {
+    if (lit !== face) clear();
+    if (!face || !face.dataset.shell) return;
+    if (!face.classList.contains('ct-gloss-face')) {
+      face.style.setProperty('--ct-gloss-mask', 'url("' + face.dataset.shell + '")');
+      face.classList.add('ct-gloss-face');
+    }
+    const bounds = face.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return clear();
+    const c = (n) => Math.max(0, Math.min(1, n));
+    const u = c((event.clientX - bounds.left) / bounds.width);
+    const lift = finger ? Math.min(24, bounds.height * 0.13) : 0;
+    const v = c((event.clientY - bounds.top - lift) / bounds.height);
+    face.style.setProperty('--ct-gloss-position', ((u - 0.34) / 0.32 * 100).toFixed(2) + '% ' + ((v - 0.22) / 0.56 * 100).toFixed(2) + '%');
+    face.classList.add('ct-gloss-lit');
+    lit = face;
+  }
+  function holdMove(event) {
+    if (press && press.inspecting && event.touches.length === 1 && event.cancelable) event.preventDefault();
+  }
+  function endHold() {
+    clearTimeout(holdTimer);
+    surface.removeEventListener('touchmove', holdMove);
+  }
+  function finish(event) {
+    if (press && event.pointerId === press.id) {
+      skipClick = press.inspecting || performance.now() - press.start >= holdMs;
+      endHold();
+      press = null;
+    }
+    clear();
+  }
+
+  surface.addEventListener('pointerdown', (event) => {
+    endHold();
+    skipClick = false;
+    if (!event.isPrimary) { press = null; clear(); return; }
+    if (!touch || event.pointerType === 'mouse') { clear(); return; }
+    const face = hitTest(event);
+    if (!face) return;
+    press = { id: event.pointerId, face, start: performance.now(), x: event.clientX, y: event.clientY, inspecting: false };
+    holdTimer = setTimeout(() => {
+      if (!press) return;
+      press.inspecting = true;
+      surface.addEventListener('touchmove', holdMove, { passive: false });
+      illuminate(face, event, true);
+    }, holdMs);
+  }, { passive: true });
+
+  surface.addEventListener('pointermove', (event) => {
+    if (event.pointerType === 'mouse') {
+      if (!event.buttons) illuminate(hitTest(event), event, false);
+      return;
+    }
+    if (!press || press.id !== event.pointerId) return;
+    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8 && !press.inspecting &&
+      performance.now() - press.start < holdMs) {
+      endHold();
+      press = null;
+      clear();
+      return;
+    }
+    if (press.inspecting) illuminate(press.face, event, true);
+  }, { passive: true });
+
+  if (touch) {
+    surface.addEventListener('contextmenu', (event) => { if (press) event.preventDefault(); });
+    surface.addEventListener('click', (event) => {
+      if (skipClick && event.detail) {
+        skipClick = false;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }, true);
+  }
+  for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) surface.addEventListener(name, finish);
+  surface.addEventListener('pointerleave', () => { if (!press) clear(); });
+  surface.addEventListener('scroll', clear, { passive: true });
+  return clear;
+}
+
+/* ---------------- 陈列架 ---------------- */
+
+export class CartShelf {
+  constructor(stage, cards, { onSelect = () => {}, onOpen = () => {}, onStep = () => {}, initial = 0 } = {}) {
+    this.stage = stage;
+    this.cards = cards;
+    this.onSelect = onSelect;
+    this.onOpen = onOpen;
+    this.onStep = onStep;
+    this.position = this.target = clamp(initial, 0, Math.max(0, cards.length - 1));
+    this.speed = 0;
+    this.damping = 19;
+    this.hover = { index: -1, x: 0, y: 0 };
+    this.tilts = cards.map(() => ({ x: 0, y: 0 }));
+    this.reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    this.frame = 0;
+    this.lastShown = -1;
+    this.firstVisible = 0;
+    this.lastVisible = -1;
+    this.width = 200;
+
+    const touch = matchMedia('(pointer: coarse)').matches;
+    this.clearGloss = bindGloss(stage, (e) => {
+      const cart = e.target.closest('.ct-cart');
+      return cart ? cart.querySelector('.ct-face') : null;
+    }, { touch });
+
+    const resize = () => {
+      if (!stage.clientWidth || !stage.clientHeight) return;
+      this.width = Math.max(1, Math.min(stage.clientHeight * 0.52, stage.clientWidth * 0.34, 330));
+      /* 桌面版陈列架的可视半径会一路排到窗口外；这里收一点，边上的卡交给渐隐处理 */
+      this.visibleDistance = Math.min(2.5, 1 + (stage.clientWidth / 2 / this.width + 0.6) / 0.35);
+      stage.style.setProperty('--ct-card-width', this.width + 'px');
+      stage.style.setProperty('--ct-card-height', (this.width * 3.12 / 2.14) + 'px');
+      this.wake();
+    };
+    resize();
+    new ResizeObserver(resize).observe(stage);
+
+    stage.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
+    stage.addEventListener('pointerdown', (e) => this.down(e));
+    stage.addEventListener('pointermove', (e) => this.move(e));
+    stage.addEventListener('pointerup', (e) => this.up(e));
+    stage.addEventListener('pointercancel', () => this.cancel());
+    stage.addEventListener('lostpointercapture', () => { if (this.pointer) this.cancel(); });
+    stage.addEventListener('pointerleave', () => { this.hover.index = -1; this.wake(); });
+    stage.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        this.select(this.target + (e.key === 'ArrowRight' ? 1 : -1));
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        this.onOpen(Math.round(this.position));
+      }
+    });
+    this.wake();
+    this.onSelect(Math.round(this.position));
+  }
+
+  get count() { return this.cards.length; }
+
+  bound(value) { return clamp(value, 0, this.cards.length - 1); }
+
+  select(index, animate = true) {
+    this.clearGloss();
+    clearTimeout(this.wheelEnd);
+    this.trackingWheel = false;
+    const next = this.bound(Math.round(index));
+    const moved = next !== this.target;
+    this.target = next;
+    if (!animate) {
+      this.position = this.target;
+      this.speed = 0;
+    }
+    if ((this.target - this.position) * this.speed <= 0) this.speed = 0;
+    this.damping = 19;
+    this.hover.index = -1;
+    if (moved) this.onStep(this.target);
+    this.wake();
+  }
+
+  wake() {
+    if (this.frame) return;
+    this.lastFrame = performance.now();
+    this.frame = requestAnimationFrame((t) => this.draw(t));
+  }
+
+  draw(time) {
+    this.frame = 0;
+    if (!this.cards.length) return;
+    const dt = clamp((time - this.lastFrame) / 1000, 0, 0.06);
+    this.lastFrame = time;
+
+    if (!this.pointer) {
+      const offset = this.position - this.target;
+      const v = this.speed + this.damping * offset;
+      const decay = Math.exp(-this.damping * dt);
+      const remain = (offset + v * dt) * decay;
+      if (this.reduced.matches || remain * offset <= 0 || (Math.abs(remain) < 0.0006 && Math.abs(this.speed) < 0.025)) {
+        this.position = this.target;
+        this.speed = 0;
+      } else {
+        this.position = this.target + remain;
+        this.speed = (this.speed - this.damping * v * dt) * decay;
+      }
+    }
+
+    const shown = Math.round(this.position);
+    if (shown !== this.lastShown) {
+      this.lastShown = shown;
+      this.onSelect(shown);
+      /* 拖动时中心换卡也应有一步的音效，和桌面版一致 */
+      if (this.pointer) this.onStep(shown);
+    }
+    let animating = this.position !== this.target && !this.pointer;
+    const first = Math.max(0, Math.ceil(this.position - this.visibleDistance));
+    const last = Math.min(this.cards.length - 1, Math.floor(this.position + this.visibleDistance));
+    for (let i = this.firstVisible; i <= this.lastVisible; i++) {
+      if (i >= first && i <= last) continue;
+      this.cards[i].hidden = true;
+      this.tilts[i].x = this.tilts[i].y = 0;
+    }
+    this.firstVisible = first;
+    this.lastVisible = last;
+
+    for (let index = first; index <= last; index++) {
+      const element = this.cards[index];
+      const d = index - this.position;
+      const dist = Math.abs(d);
+      const side = Math.sign(d);
+      if (element.hidden) element.hidden = false;
+      const near = Math.min(dist, 1);
+      const turn = near * near * (3 - 2 * near);
+      const hot = index === this.hover.index && !this.reduced.matches;
+      const tilt = this.tilts[index];
+      const follow = 1 - Math.exp(-dt / 0.075);
+      const x = hot ? -this.hover.y * 7.4 : 0;
+      const y = hot ? this.hover.x * 9.2 : 0;
+      tilt.x += (x - tilt.x) * follow;
+      tilt.y += (y - tilt.y) * follow;
+      if (Math.abs(x - tilt.x) + Math.abs(y - tilt.y) > 0.025) animating = true;
+
+      const dx = side * this.width * (0.94 * near + 0.35 * Math.max(0, dist - 1));
+      const angle = -side * 55 * turn + tilt.y;
+      const scale = 1 - turn * 0.086;
+      element.style.zIndex = 1000 - Math.round(dist);
+      /* 把背面外壳投到正面平面，和桌面版陈列架一样 */
+      const kind = element.dataset.kind || 'ns1';
+      const thickness = this.width * (kind === 'ps4' || kind === 'ps5' ? 0.085 : kind === 'card' ? 0.016 : 0.058);
+      element.style.setProperty('--ct-depth-x', -thickness * Math.tan(angle * Math.PI / 180) + 'px');
+      element.style.setProperty('--ct-depth-y', thickness * Math.tan(tilt.x * Math.PI / 180) + this.width * 0.004 + 'px');
+      element.style.transform = 'translate(-50%,-50%) translateX(' + dx + 'px) perspective(' + (this.width * 4.2) + 'px) rotateY(' + angle + 'deg) rotateX(' + tilt.x + 'deg) scale(' + scale + ')';
+    }
+    if (animating) this.frame = requestAnimationFrame((t) => this.draw(t));
+  }
+
+  wheel(e) {
+    if (e.ctrlKey || this.pointer) return;
+    e.preventDefault();
+    const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+    const delta = horizontal ? e.deltaX : e.deltaY;
+    if (!delta) return;
+    this.clearGloss();
+    const unit = Math.abs(delta) % 100 === 0 ? 100 : 120;
+    const notch = e.deltaMode !== 0 || (!horizontal && Math.abs(delta) >= unit && Math.abs(delta) % unit === 0);
+    if (notch) {
+      const steps = e.deltaMode ? 1 : Math.max(1, Math.round(Math.abs(delta) / unit));
+      this.select(this.target + Math.sign(delta) * steps);
+      return;
+    }
+    const origin = this.trackingWheel ? this.target : this.position;
+    this.target = this.bound(origin + delta / (this.width * 0.68));
+    this.trackingWheel = true;
+    this.hover.index = -1;
+    this.damping = 38;
+    if ((this.target - this.position) * this.speed < 0) this.speed = 0;
+    clearTimeout(this.wheelEnd);
+    this.wheelEnd = setTimeout(() => this.select(Math.round(this.target)), 130);
+    this.wake();
+  }
+
+  down(e) {
+    if (e.button !== 0 || this.pointer) return;
+    this.select(Math.round(this.position));
+    this.speed = 0;
+    /* 鼠标点一下不该出现键盘焦点圈；键盘/触摸进来时再落焦点 */
+    if (e.pointerType !== 'mouse') this.stage.focus({ preventScroll: true });
+    const index = e.target.closest('.ct-cart')?.dataset.index;
+    this.pointer = {
+      id: e.pointerId, x: e.clientX, start: this.position, last: this.position,
+      time: e.timeStamp, speed: 0, index: index === undefined ? -1 : Number(index), dragging: false
+    };
+    this.stage.setPointerCapture(e.pointerId);
+  }
+
+  move(e) {
+    const p = this.pointer;
+    if (p && p.id !== e.pointerId) return;
+    if (p) {
+      const dx = e.clientX - p.x;
+      if (!p.dragging && Math.abs(dx) <= 4) return;
+      p.dragging = true;
+      const dt = Math.max(1 / 240, (e.timeStamp - p.time) / 1000);
+      this.hover.index = -1;
+      this.position = this.bound(p.start - dx / (this.width * 0.78));
+      const speed = clamp((this.position - p.last) / dt, -24, 24);
+      if (p.speed * speed < 0) p.speed = 0;
+      p.speed += (speed - p.speed) * (1 - Math.exp(-dt / 0.036));
+      p.last = this.position;
+      p.time = e.timeStamp;
+    } else {
+      const el = e.target.closest('.ct-cart');
+      this.hover.index = el ? Number(el.dataset.index) : -1;
+      if (el) {
+        const r = el.getBoundingClientRect();
+        this.hover.x = clamp((e.clientX - r.left) / r.width - 0.5, -0.5, 0.5);
+        this.hover.y = clamp((e.clientY - r.top) / r.height - 0.5, -0.5, 0.5);
+      }
+    }
+    this.wake();
+  }
+
+  up(e) {
+    const p = this.pointer;
+    if (!p || p.id !== e.pointerId) return;
+    if (e.clientX !== p.x && (!p.dragging || Math.abs(this.bound(p.start - (e.clientX - p.x) / (this.width * 0.78)) - p.last) > 0.001)) this.move(e);
+    this.pointer = null;
+    if (p.dragging) {
+      const speed = this.reduced.matches ? 0 : p.speed * Math.exp(-Math.max(0, (e.timeStamp - p.time) / 1000 - 0.018) / 0.036);
+      const fast = Math.abs(speed) > 2.4;
+      this.select(Math.round(this.position + speed * (fast ? 0.30 : 0.08)));
+      this.damping = fast ? 8 : 19;
+      this.speed = (speed * (this.target - this.position) > 0) ? speed : 0;
+    } else if (p.index >= 0) {
+      const centered = Math.round(this.position) === p.index;
+      this.select(p.index);
+      if (centered) this.onOpen(p.index);
+    }
+    this.wake();
+  }
+
+  cancel() {
+    this.pointer = null;
+    this.select(Math.round(this.position));
+  }
+
+  destroy() {
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    this.cards = [];
+  }
+}

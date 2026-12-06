@@ -4,14 +4,14 @@
    用一块真正有厚度的 CSS 3D 板：能拖动旋转、双击复位。
    ========================================================== */
 
-import { paintFace } from './face.js';
-
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
 export class BoxViewer {
-  constructor(stage, { kind = 'card' } = {}) {
+  constructor(stage, { kind = 'card', paint } = {}) {
     this.stage = stage;
     this.kind = kind;
+    /* 卡面画法由调用方传入，免得 box 反过来 import 入口造成循环 */
+    this.paint = paint;
     this.coarse = matchMedia('(pointer: coarse)').matches;
     this.reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
     this.yawAngle = 0;
@@ -130,7 +130,7 @@ export class BoxViewer {
   layout() {
     const { clientWidth: w, clientHeight: h } = this.stage;
     if (!w || !h) return;
-    const ratio = this.kind === 'ps4' || this.kind === 'ps5' ? 866 / 672 : this.kind === 'card' ? 934 / 672 : 992 / 672;
+    const ratio = this.kind === 'ps4' || this.kind === 'ps5' ? 866 / 672 : this.kind === 'card' ? 860 / 672 : 992 / 672;
     const height = Math.min(h * 0.82, w * 0.94 * ratio, 560);
     const width = height / ratio;
     this.width = width;
@@ -153,13 +153,13 @@ export class BoxViewer {
   }
 
   async repaint() {
-    if (!this.spec || !this.width) return;
+    if (!this.spec || !this.width || !this.paint) return;
     const width = Math.min(1344, Math.max(600, Math.ceil(this.width * devicePixelRatio * 1.25)));
     if (width === this.pixelWidth) return;
     this.pixelWidth = width;
     const token = ++this.token;
     let canvas = null;
-    try { canvas = await paintFace(this.spec, width); }
+    try { canvas = await this.paint(this.spec, width); }
     catch (error) { console.warn('实体卡面绘制失败', error); }
     if (token !== this.token || !canvas) return;
     this.front.replaceChildren(canvas);

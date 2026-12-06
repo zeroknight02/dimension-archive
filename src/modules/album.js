@@ -13,7 +13,7 @@ import { pref, ui, go, isMobile } from '../core/state.js';
 import { icon, toast, openModal, emptyState, groupIcon } from '../core/ui.js';
 import { esc, ratingShort, initials, coverColor, progressText } from '../core/format.js';
 import { openNewTypeModal } from './extensions.js';
-import { cartridgeShelfHTML, bindCartridgeShelf, destroyShelf, cartModeOf, kindCounts } from './cartridge/index.js';
+import { cartridgeShelfHTML, bindCartridgeShelf, destroyShelf, kindCounts } from './cartridge/index.js';
 
 /* ---------------- 配置 ---------------- */
 
@@ -392,8 +392,8 @@ export function albumBookView(type) {
   const total = Math.max(1, Math.ceil(list.length / m.perView));
   const pos = cfg.pos[t] || 0;
   const page = Math.min(Math.max(0, pos), total - 1);
-  /* 卡带模式只属于游戏互动这一大类，且只影响本册 */
-  const cart = def.group === 'game' && cartModeOf(t);
+  /* 游戏册自动进实体陈列：按每条作品的「平台」决定卡带 / 盒装 / 卡片 */
+  const cart = def.group === 'game';
   ui.album = { type: t, page };
 
   let html = '<header class="page-head bk-head">' +
@@ -510,7 +510,7 @@ export function bindCartridge(view) {
   const host = view || document.getElementById('view');
   if (!host) return;
   const t = ui.album && ui.album.type;
-  if (!t || !TYPE_MAP[t] || TYPE_MAP[t].group !== 'game' || !cartModeOf(t)) {
+  if (!t || !TYPE_MAP[t] || TYPE_MAP[t].group !== 'game') {
     destroyShelf();
     return;
   }
@@ -835,7 +835,8 @@ export function openAlbumSettings(type) {
       }).join('') + '</div></div>';
   }
   const body = '<div class="bk-settings">' +
-    row('per', '每页张数', [[1, '1 张', cfg.per === 1], [2, '2 张', cfg.per === 2], [4, '4 张', cfg.per === 4]]) +
+    (typeDef(t).group === 'game' ? '' :
+      row('per', '每页张数', [[1, '1 张', cfg.per === 1], [2, '2 张', cfg.per === 2], [4, '4 张', cfg.per === 4]])) +
     row('order', '入册顺序', [['seq', '顺序入册', cfg.order === 'seq'], ['new', '最新优先', cfg.order === 'new']]) +
     row('sound', '入册音效', [['1', '开启', cfg.sound], ['0', '关闭', !cfg.sound]]) +
     (isTicketType(t)
@@ -844,18 +845,12 @@ export function openAlbumSettings(type) {
         ['card', '标准卡', !ticketMode(t)]
       ])
       : '') +
-    (typeDef(t).group === 'game'
-      ? row('cart', '本册显示', [
-        ['card', '卡片模式', !cartModeOf(t)],
-        ['cart', '实体陈列', cartModeOf(t)]
-      ])
-      : '') +
     '</div>';
 
   openModal({
     title: '册子设置',
     desc: typeDef(t).group === 'game'
-      ? typeDef(t).label + ' · 实体陈列按平台自动装成 NS 卡带 / PS 盒装 / 标准卡'
+      ? typeDef(t).label + ' · 按「平台」自动装成 NS 卡带 / PS 盒装 / 卡片，无需设置'
       : typeDef(t).label + ' · 只影响收藏册的翻阅方式',
     body,
     actions: [{ label: '完成', value: null, variant: 'primary' }]
@@ -919,18 +914,6 @@ export const actions = {
   'album-set': (el) => {
     const key = el.dataset.key;
     const val = el.dataset.value;
-    if (key === 'cart') {
-      const t = ui.album.type || (liveWorks()[0] && liveWorks()[0].type) || 'game';
-      const map = Object.assign({}, pref('album.cart') || {});
-      map[t] = val;
-      pref('album.cart', map);
-      document.querySelectorAll('[data-action="album-set"][data-key="cart"]').forEach((b) => {
-        b.classList.toggle('is-on', b.dataset.value === val);
-      });
-      if (ui.route.name === 'album' && ui.route.id) renderBook();
-      else emit();
-      return;
-    }
     if (key === 'ticket') {
       const t = ui.album.type || (liveWorks()[0] && liveWorks()[0].type) || 'movie';
       const map = Object.assign({}, pref('album.ticket') || {});

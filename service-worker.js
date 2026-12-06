@@ -9,7 +9,7 @@
    4. 不在用户编辑过程中强制刷新，新版本等待用户点「刷新」。
    ========================================================== */
 
-const VERSION = 'v18';
+const VERSION = 'v20';
 const CACHE = 'dimension-archive-' + VERSION;
 
 /* 核心文件：缺一个就用不了，必须全部成功 */
@@ -69,15 +69,11 @@ const CORE = [
   './src/modules/notes.js',
   './src/styles/cartridge.css',
   './src/modules/cartridge/index.js',
-  './src/modules/cartridge/face.js',
-  './src/modules/cartridge/shelf.js',
   './src/modules/cartridge/viewer.js',
-  './src/modules/cartridge/wear.js',
   './src/modules/cartridge/box.js',
   './src/vendor/three/three.module.min.js',
   './src/vendor/three/three.core.min.js',
   './src/vendor/three/loaders/GLTFLoader.js',
-  './src/vendor/three/utils/BufferGeometryUtils.js',
   './src/vendor/three/libs/meshopt_decoder.module.js',
   './assets/cartridge/shell1.webp',
   './assets/cartridge/shell2.webp',
