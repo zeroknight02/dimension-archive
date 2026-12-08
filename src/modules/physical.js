@@ -7,7 +7,7 @@
 import { data, physical, liveWorks, getWork, coverUrl, locations, locationTree, locationPath, saveReviewImage, imageUrl } from '../core/repo.js';
 import { ITEM_CONDITIONS, ITEM_TYPES, ITEM_STATUSES } from '../core/schema.js';
 import { ui, go } from '../core/state.js';
-import { icon, toast, openModal, confirmDialog, emptyState } from '../core/ui.js';
+import { icon, toast, openModal, confirmDialog, emptyState, closeModal } from '../core/ui.js';
 import { esc, money, initials, coverColor } from '../core/format.js';
 
 function groups() {
@@ -222,7 +222,21 @@ export const actions = {
   'loc-del': async (el) => {
     const ok = await confirmDialog({ title: '删除这个位置？', desc: '子位置会一起删除，藏品改为「未指定」。', confirmText: '删除', danger: true });
     if (!ok) return;
-    await locations.hardRemove(el.dataset.id);
+    /* 递归收集子位置：只删父节点会留下不可见的孤儿位置 */
+    const all = locations.list();
+    const ids = new Set([el.dataset.id]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      all.forEach((l) => {
+        if (l.parentId && ids.has(l.parentId) && !ids.has(l.id)) { ids.add(l.id); grew = true; }
+      });
+    }
+    for (const it of physical.list()) {
+      if (ids.has(it.locationId)) await physical.save(Object.assign({}, it, { locationId: '', location: '' }));
+    }
+    for (const id of ids) await locations.hardRemove(id);
+    closeModal();
     toast('已删除');
     go('#/physical');
   },
@@ -232,8 +246,7 @@ export const actions = {
     const ok = await confirmDialog({ title: '删除这条实体收藏记录？', confirmText: '删除', danger: true });
     if (!ok) return;
     await physical.remove(el.dataset.id);
-    const m = document.querySelector('.modal-backdrop.is-on');
-    if (m) m.remove();
+    closeModal();
     toast('已删除');
     go('#/physical');
   }

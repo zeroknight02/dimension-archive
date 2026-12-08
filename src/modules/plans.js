@@ -8,8 +8,8 @@
 import { data, goals, reminders, liveWorks, experiencesOf, detailsOf, bucketOf } from '../core/repo.js';
 import { GOAL_KINDS, REMIND_REPEATS, TYPES, typeDef } from '../core/schema.js';
 import { ui, go } from '../core/state.js';
-import { icon, toast, openModal, confirmDialog, emptyState } from '../core/ui.js';
-import { esc, todayISO, money, fmtHours } from '../core/format.js';
+import { icon, toast, openModal, confirmDialog, emptyState, closeModal } from '../core/ui.js';
+import { esc, todayISO, money, fmtHours, ymd } from '../core/format.js';
 
 function yearOf(v) { return String(v || '').slice(0, 4); }
 
@@ -238,14 +238,33 @@ export function openReminder(id) {
   });
 }
 
+/* 周期顺延：返回「本地」日期。
+   两个坑：
+   1) 不能用 toISOString —— 那是 UTC，东八区凌晨会退回前一天，
+      「每日」提醒顺延后日期不变，永远停在同一天。
+   2) setMonth 遇到月末会溢出（1/31 + 1 月 = 3/3），
+      先把日改成 1 再加月，然后取该月最后一天与原始日的最小值。 */
 function nextDate(date, repeat) {
   const d = new Date(date + 'T00:00:00');
   if (isNaN(d.getTime())) return date;
   if (repeat === 'daily') d.setDate(d.getDate() + 1);
   else if (repeat === 'weekly') d.setDate(d.getDate() + 7);
-  else if (repeat === 'monthly') d.setMonth(d.getMonth() + 1);
-  else if (repeat === 'yearly') d.setFullYear(d.getFullYear() + 1);
-  return d.toISOString().slice(0, 10);
+  else if (repeat === 'monthly') {
+    const day = d.getDate();
+    d.setDate(1);
+    d.setMonth(d.getMonth() + 1);
+    const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    d.setDate(Math.min(day, last));
+  } else if (repeat === 'yearly') {
+    const day = d.getDate();
+    const mon = d.getMonth();
+    d.setDate(1);
+    d.setFullYear(d.getFullYear() + 1);
+    d.setMonth(mon);
+    const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    d.setDate(Math.min(day, last));
+  }
+  return ymd(d);
 }
 
 /* 7.6 如实说明 PWA 限制：站内清单为主，系统日历靠 ICS */
@@ -316,8 +335,7 @@ export const actions = {
     const ok = await confirmDialog({ title: '删除这个目标？', confirmText: '删除', danger: true });
     if (!ok) return;
     await goals.remove(el.dataset.id);
-    const m = document.querySelector('.modal-backdrop.is-on');
-    if (m) m.remove();
+    closeModal();
     toast('已删除');
     go('#/plans');
   },
@@ -326,21 +344,22 @@ export const actions = {
   'rem-done': async (el) => {
     const r = reminders.get(el.dataset.id);
     if (!r) return;
+    let res;
     if (r.repeat && r.repeat !== 'none') {
-      await reminders.save(Object.assign({}, r, { date: nextDate(r.date, r.repeat) }));
-      toast('已完成，已排到下一次');
+      res = await reminders.save(Object.assign({}, r, { date: nextDate(r.date, r.repeat) }));
+      if (res && res.ok) toast('已完成，已排到下一次');
     } else {
-      await reminders.save(Object.assign({}, r, { done: true }));
-      toast('已完成');
+      res = await reminders.save(Object.assign({}, r, { done: true }));
+      if (res && res.ok) toast('已完成');
     }
+    if (!res || !res.ok) { toast((res && res.error) || '保存失败', 'error'); return; }
     go('#/plans');
   },
   'rem-del': async (el) => {
     const ok = await confirmDialog({ title: '删除这条提醒？', confirmText: '删除', danger: true });
     if (!ok) return;
     await reminders.remove(el.dataset.id);
-    const m = document.querySelector('.modal-backdrop.is-on');
-    if (m) m.remove();
+    closeModal();
     toast('已删除');
     go('#/plans');
   }

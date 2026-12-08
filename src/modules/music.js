@@ -107,7 +107,9 @@ function rankPanel() {
 
 function yearPanel() {
   const years = musicYears();
-  const year = ui.musicYear && years.indexOf(String(ui.musicYear)) >= 0 ? String(ui.musicYear) : years[0];
+  const year = ui.musicYear && years.indexOf(String(ui.musicYear)) >= 0
+    ? String(ui.musicYear)
+    : (years[0] || String(new Date().getFullYear()));
   const s = musicYearStats(year);
 
   let html = '<div class="chips" style="margin-bottom:14px">' + years.slice(0, 10).map((y) =>

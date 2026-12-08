@@ -5,10 +5,10 @@
    丢失即无法恢复；未解锁时密文不进入任何渲染。
    ========================================================== */
 
-import { data, accounts, setting, saveSetting } from '../core/repo.js';
+import { data, accounts, setting, saveSetting, applyVaultChange } from '../core/repo.js';
 import { ACCOUNT_CATEGORIES } from '../core/schema.js';
 import { ui, go, pref } from '../core/state.js';
-import { icon, toast, openModal, confirmDialog, emptyState } from '../core/ui.js';
+import { icon, toast, openModal, confirmDialog, emptyState, closeModal, promptDialog } from '../core/ui.js';
 import { esc } from '../core/format.js';
 import * as vault from '../core/crypto.js';
 
@@ -52,6 +52,7 @@ export function accountsView() {
       '<p class="muted" style="font-size:12.5px;margin-bottom:14px">输入主密码查看与编辑账号信息。</p>' +
       '<button class="btn btn-primary btn-block" data-action="acct-unlock">' + icon('unlock', 16) + '解锁</button>' +
       '<p class="muted" style="font-size:11.5px;margin-top:12px;text-align:center">已保存 ' + accounts.list().length + ' 个账号</p>' +
+      '<div style="text-align:center;margin-top:10px"><button class="btn btn-ghost btn-xs" data-action="acct-reset-vault">忘记主密码？</button></div>' +
       '</section>' + securityNote();
   }
 
@@ -80,7 +81,11 @@ export function accountsView() {
       (a.membershipEnd ? '<span class="badge ' + (expired ? 'is-error' : warn ? 'is-warn' : '') + '">' +
         (expired ? '已过期 ' + (-d) + ' 天' : d === 0 ? '今天到期' : '剩 ' + d + ' 天') + '</span>' : '') +
       '</span></div>';
-  }).join('') + '</div>' + securityNote();
+  }).join('') + '</div>' +
+    '<div class="row-flex" style="gap:8px;margin-top:16px">' +
+    '<button class="btn btn-ghost btn-sm" data-action="acct-change-pass">修改主密码</button>' +
+    '<button class="btn btn-ghost btn-sm" data-action="acct-reset-vault">忘记主密码？</button>' +
+    '</div>' + securityNote();
 }
 
 function securityNote() {
@@ -142,6 +147,91 @@ async function unlockVault() {
     toast('已解锁');
     go('#/accounts');
   });
+}
+
+/* ---------------- 修改主密码 / 忘记密码 ---------------- */
+
+async function changeMasterPassword() {
+  const meta = vaultMeta();
+  if (!meta || !vault.isUnlocked()) { toast('先解锁账号库'); return; }
+  openModal({
+    title: '修改主密码',
+    desc: '先用当前密码验证，再用新密码重新加密所有已保存的密码。中途不会留下半套数据。',
+    body: '<label class="field"><span class="field-label">当前主密码</span><input class="input" type="password" id="cp-old" autocomplete="current-password"></label>' +
+      '<label class="field"><span class="field-label">新主密码（至少 6 位）</span><input class="input" type="password" id="cp-new1" autocomplete="new-password"></label>' +
+      '<label class="field"><span class="field-label">再输一次</span><input class="input" type="password" id="cp-new2" autocomplete="new-password"></label>',
+    actions: [{ label: '取消', value: null, variant: 'ghost' }, { label: '修改', value: 'ok', variant: 'primary' }]
+  }).then(async (v) => {
+    if (v !== 'ok') return;
+    const val = (id) => { const el = document.getElementById(id); return el ? el.value : ''; };
+    const oldPw = val('cp-old');
+    const n1 = val('cp-new1');
+    const n2 = val('cp-new2');
+    if (n1.length < 6) { toast('新密码至少 6 位', 'error'); return; }
+    if (n1 !== n2) { toast('两次输入的新密码不一致', 'error'); return; }
+    if (n1 === oldPw) { toast('新密码和当前密码相同', 'error'); return; }
+
+    /* 1. 验证旧密码（同时把会话密钥设为旧密钥） */
+    const check = await vault.unlockVault(meta, oldPw);
+    if (!check.ok) { toast('当前主密码不正确', 'error'); return; }
+
+    /* 2. 用旧密钥把所有密码解出来；有一条解不开就整体中止，不动任何数据 */
+    const plains = [];
+    const list = accounts.list();
+    for (const a of list) {
+      if (!a.secret) continue;
+      const plain = await vault.decryptSecret(a.secret);
+      if (!plain) { toast('「' + (a.platform || '未命名') + '」的密码解不开，已中止，数据未改动', 'error'); return; }
+      plains.push({ row: a, plain });
+    }
+
+    /* 3. 生成新密钥（会话密钥切到新的） */
+    const fresh = await vault.createVault(n1);
+    if (!fresh.ok) { toast(fresh.error || '生成新密钥失败', 'error'); return; }
+
+    /* 4. 用新密钥重新加密，和 vault 一起原子写入 */
+    const rows = [];
+    for (const x of plains) {
+      const secret = await vault.encryptSecret(x.plain);
+      rows.push(Object.assign({}, x.row, { secret, updatedAt: new Date().toISOString() }));
+    }
+    const res = await applyVaultChange(rows, fresh.vault);
+    if (!res.ok) {
+      vault.lock();
+      toast('保存失败：' + (res.error || '') + '。请用原来的主密码重新解锁，数据没有被改动。', 'error');
+      return;
+    }
+    vault.setAutoLock(pref('autoLock') || 10);
+    toast('主密码已修改，' + rows.length + ' 个密码已重新加密');
+    go('#/accounts');
+  });
+}
+
+async function resetVault() {
+  const ok = await confirmDialog({
+    title: '忘记主密码？',
+    desc: '已加密的密码无法再解开，只能清空它们。平台、用户名、会员到期这些信息会保留。',
+    confirmText: '清空密码',
+    danger: true
+  });
+  if (!ok) return;
+  const second = await promptDialog({
+    title: '最后确认',
+    desc: '输入「清空」两个字。清空后无法恢复。',
+    label: '确认文字',
+    placeholder: '清空'
+  });
+  if (second !== '清空') { toast('已取消'); return; }
+
+  const rows = accounts.list().map((a) => Object.assign({}, a, {
+    secret: null,
+    updatedAt: new Date().toISOString()
+  }));
+  const res = await applyVaultChange(rows, null);
+  if (!res.ok) { toast('清空失败：' + (res.error || ''), 'error'); return; }
+  vault.lock();
+  toast('已清空 ' + rows.length + ' 个密码，可以重新设置主密码');
+  go('#/accounts');
 }
 
 /* ---------------- 账号编辑 ---------------- */
@@ -214,6 +304,8 @@ async function openAccountEditor(id) {
 export const actions = {
   'acct-setup': () => setupVault(),
   'acct-unlock': () => unlockVault(),
+  'acct-change-pass': () => changeMasterPassword(),
+  'acct-reset-vault': () => resetVault(),
   'acct-lock': () => {
     vault.lock();
     toast('已上锁');
@@ -238,9 +330,9 @@ export const actions = {
   'del-account': async (el) => {
     const ok = await confirmDialog({ title: '删除这个账号？', desc: '加密的密码会一起删除，无法恢复。', confirmText: '删除', danger: true });
     if (!ok) return;
-    await accounts.remove(el.dataset.id);
-    const modal = document.querySelector('.modal-backdrop.is-on');
-    if (modal) modal.remove();
+    /* 提示写明「加密的密码一起删除，无法恢复」，这里就必须是真删 */
+    await accounts.hardRemove(el.dataset.id);
+    closeModal();
     toast('已删除');
     go('#/accounts');
   }

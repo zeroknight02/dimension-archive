@@ -7,7 +7,6 @@
 
 /* ================= 拟真书架 ================= */
 
-.shelf-wrap { margin: 4px 0 10px; }
 
 .shelf {
   display: flex;
@@ -892,7 +891,6 @@ html[data-theme="light"] .bk { filter: drop-shadow(0 20px 28px rgba(52, 36, 96, 
 .yb-pager button[disabled] { opacity: .25; }
 
 /* 年度报告卡 */
-.yb-report .report-wrap { margin: 8px 0 10px; }
 .yb-report-ops { display: flex; gap: 8px; }
 
 /* ================= 书脊背景选择 ================= */
@@ -917,14 +915,6 @@ html[data-theme="light"] .bk { filter: drop-shadow(0 20px 28px rgba(52, 36, 96, 
 
 /* ================= 书架分组与统计条 ================= */
 
-.shelf-tier-wrap { position: relative; }
-.tier-kicker {
-  font-size: 9.5px;
-  letter-spacing: .22em;
-  color: var(--text-3);
-  margin: 0 0 8px 4px;
-  text-transform: uppercase;
-}
 
 .ar-stats {
   display: flex;

@@ -235,7 +235,8 @@ export const actions = {
   },
   'gal-home-toggle': (el) => {
     const key = el.dataset.value;
-    let cur = homeSections().slice();
+    /* 以当前草稿为基准：连续开关多个区块时，之前的改动不能丢 */
+    let cur = (ui.homeSectionsDraft || homeSections()).slice();
     if (el.checked) { if (cur.indexOf(key) < 0) cur.push(key); }
     else cur = cur.filter((x) => x !== key);
     el.dataset.pending = JSON.stringify(cur);
@@ -244,6 +245,7 @@ export const actions = {
   'gal-home-save': async () => {
     const list = ui.homeSectionsDraft || homeSections();
     await saveSetting('homeSections', list);
+    ui.homeSectionsDraft = null;
     toast('已保存');
     go('#/home');
   },

@@ -393,7 +393,7 @@ html[data-theme="light"] .ct-close:hover { background: rgba(20, 16, 40, .12); }
   line-height: 1.26;
   overflow-wrap: anywhere;
 }
-.ct-info p { margin: 0 0 5px; font-size: 12px; color: var(--ct-info-muted, rgba(255, 255, 255, .55)); }
+.ct-info p { margin: 0 0 5px; font-size: 12px; color: rgba(255, 255, 255, .55); }
 html[data-theme="light"] .ct-info p { color: rgba(20, 16, 40, .55); }
 .ct-info #ctOrig { font-size: 12px; opacity: .8; }
 .ct-info .ct-by { font-size: 12px; }

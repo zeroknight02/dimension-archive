@@ -154,6 +154,8 @@ export function openOptionsEditor(key, label) {
       rows.push({
         value: o.value,
         label: o.textContent,
+        /* 编辑前的文字：内置项改名的基准，必须在用户输入前记下 */
+        base: o.textContent,
         custom: o.dataset.added === '1',
         selected: o.selected
       });
@@ -222,15 +224,17 @@ export function openOptionsEditor(key, label) {
       if (r.custom) {
         extra.push({ value: r.value, label: r.label.trim() || r.value });
       } else if (!orig[r.value]) {
-        /* 第一次改名时记下原始文字，便于恢复 */
-        const base = (prev.labels && prev.labels[r.value]) || r.label;
-        orig[r.value] = base;
+        /* 第一次改名时记下原始文字（编辑前的 base），便于恢复；
+           不能用 r.label —— 那已经被用户改过了 */
+        orig[r.value] = (prev.orig && prev.orig[r.value]) || r.base || r.label;
       }
     });
     /* 内置项改名：与已经展示的文字不同才记录 */
     rows.forEach((r) => {
       if (r.custom) return;
+      const prevLabel = prev.labels && prev.labels[r.value];
       if (orig[r.value] && r.label.trim() && r.label.trim() !== orig[r.value]) labels[r.value] = r.label.trim();
+      else if (prevLabel && r.label.trim() === prevLabel) { /* 旧版已保存的改名：原样保留 */ }
       else if (orig[r.value] && r.label.trim() === orig[r.value]) delete labels[r.value];
     });
     const next = Object.assign({}, old, { [key]: { labels, orig, extra } });

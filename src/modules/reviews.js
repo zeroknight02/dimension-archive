@@ -11,8 +11,8 @@ import {
 } from '../core/repo.js';
 import { REVIEW_TYPES, REVIEW_SECTIONS, CONTENT_SOURCES } from '../core/schema.js';
 import { ui, go } from '../core/state.js';
-import { icon, toast, openModal, confirmDialog, emptyState } from '../core/ui.js';
-import { esc, todayISO, ratingShort, truncate } from '../core/format.js';
+import { icon, toast, openModal, confirmDialog, emptyState, closeModal } from '../core/ui.js';
+import { esc, todayISO, ratingShort, truncate, safeUrl } from '../core/format.js';
 
 const DRAFT_KEY = 'dimension-archive.draft.review';
 
@@ -50,7 +50,12 @@ export function mdToHtml(src) {
     .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
     .replace(/(^|[^*])\*([^*]+)\*/g, '$1<i>$2</i>')
     .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, text, url) => {
+      /* 只允许 http/https/mailto：javascript: 之类的伪协议在预览里也不能成为可点链接 */
+      const href = safeUrl(url);
+      /* text 已经过 esc（含引号转义），这里不能再转一次，否则 URL 里的 & 会变成 &amp;amp; */
+      return href ? '<a href="' + href + '" target="_blank" rel="noopener noreferrer">' + text + '</a>' : text;
+    });
 
   lines.forEach((line) => {
     const h = line.match(/^(#{1,4})\s+(.*)$/);
@@ -414,9 +419,8 @@ export const actions = {
     if (!ok) return;
     const r = reviews.get(el.dataset.id);
     if (r) await deleteAttachments([...(r.images || []).map((x) => x.id), ...(r.files || []).map((x) => x.id)]);
-    await reviews.remove(el.dataset.id);
-    const modal = document.querySelector('.modal-backdrop.is-on');
-    if (modal) modal.remove();
+    await reviews.hardRemove(el.dataset.id);
+    closeModal();
     toast('已删除');
     go('#/knowledge/reviews');
   }

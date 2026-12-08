@@ -175,7 +175,7 @@ function yearPanel() {
     n: pool.length,
     done: pool.filter((w) => bucketOf(w) === 'done').length,
     hours: pool.reduce((a, w) => a + hoursOf(w), 0),
-    spend: data.expenses.filter((e) => String(e.date || '').slice(0, 4) === y).reduce((a, e) => a + (Number(e.amount) || 0), 0)
+    spend: data.expenses.filter((e) => !e.deletedAt && String(e.date || '').slice(0, 4) === y).reduce((a, e) => a + (Number(e.amount) || 0), 0)
   };
   const best = pool.filter((w) => w.rating > 0).sort((a, b) => b.rating - a.rating)[0];
 
@@ -287,7 +287,7 @@ function comparePanel() {
       n: pool.length,
       done: pool.filter((w) => bucketOf(w) === 'done').length,
       hours: Math.round(pool.reduce((x, w) => x + hoursOf(w), 0)),
-      spend: data.expenses.filter((e) => String(e.date || '').slice(0, 4) === year).reduce((x, e) => x + (Number(e.amount) || 0), 0),
+      spend: data.expenses.filter((e) => !e.deletedAt && String(e.date || '').slice(0, 4) === year).reduce((x, e) => x + (Number(e.amount) || 0), 0),
       avg: (() => {
         const r = pool.filter((w) => w.rating > 0);
         return r.length ? r.reduce((x, w) => x + w.rating, 0) / r.length : 0;

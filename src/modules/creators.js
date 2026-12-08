@@ -4,11 +4,11 @@
    作品与人物用 work_creators 表建立多对多关系。
    ========================================================== */
 
-import { data, creators, creatorOf, worksOfCreator, workCreatorsOf, liveWorks, linkCreator, coverUrl, saveReviewImage, imageUrl, bucketOf, getWork } from '../core/repo.js';
+import { data, creators, removeCreator, creatorOf, worksOfCreator, workCreatorsOf, liveWorks, linkCreator, coverUrl, saveReviewImage, imageUrl, bucketOf, getWork } from '../core/repo.js';
 import { CREATOR_ROLES, typeDef } from '../core/schema.js';
 import { ui, go } from '../core/state.js';
-import { icon, toast, openModal, confirmDialog, emptyState } from '../core/ui.js';
-import { esc, initials, coverColor, ratingShort } from '../core/format.js';
+import { icon, toast, openModal, confirmDialog, emptyState, closeModal } from '../core/ui.js';
+import { esc, initials, coverColor, ratingShort, safeUrl } from '../core/format.js';
 
 export function creatorsView() {
   let html = '<header class="page-head">' +
@@ -172,7 +172,7 @@ export function creatorDetail(id) {
     '<div class="kv" style="margin-top:10px">' +
     '<div class="kv-row"><span>关联作品</span><b>' + works.length + ' 部</b></div>' +
     '<div class="kv-row"><span>已体验 / 待体验</span><b>' + doneWorks.length + ' / ' + wishWorks.length + '</b></div>' +
-    (c.link ? '<div class="kv-row"><span>链接</span><b><a href="' + esc(c.link) + '" target="_blank" rel="noopener">打开</a></b></div>' : '') +
+    (safeUrl(c.link) ? '<div class="kv-row"><span>链接</span><b><a href="' + esc(safeUrl(c.link)) + '" target="_blank" rel="noopener noreferrer">打开</a></b></div>' : '') +
     '</div></div></section>';
 
   if (c.note) html += '<p class="prose" style="font-size:13px;color:var(--text-2);white-space:pre-wrap;margin:16px 0 18px">' + esc(c.note) + '</p>';
@@ -245,9 +245,9 @@ export const actions = {
   'creator-del': async (el) => {
     const ok = await confirmDialog({ title: '删除这位人物？', desc: '与作品的关联会一起解除，作品本身不受影响。', confirmText: '删除', danger: true });
     if (!ok) return;
-    await creators.remove(el.dataset.id);
-    const modal = document.querySelector('.modal-backdrop.is-on');
-    if (modal) modal.remove();
+    /* 提示里写了「与作品的关联会一起解除」，这里就真的解除 */
+    await removeCreator(el.dataset.id);
+    closeModal();
     toast('已删除');
     go('#/creators');
   }

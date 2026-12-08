@@ -8,7 +8,7 @@
 import { data, liveWorks, getWork, saveExperience, deleteExperience, statusText, workStatus, coverUrl } from '../core/repo.js';
 import { typeDef, statusOptions } from '../core/schema.js';
 import { ui, go } from '../core/state.js';
-import { icon, toast, openModal, confirmDialog, emptyState } from '../core/ui.js';
+import { icon, toast, openModal, confirmDialog, emptyState, closeModal } from '../core/ui.js';
 import { esc, todayISO, ratingShort, initials, coverColor, progressText } from '../core/format.js';
 
 let draft = null;
@@ -59,14 +59,15 @@ function expRow(e) {
 
 export function startExperience(workId, expId) {
   const existing = expId ? data.experiences.find((e) => e.id === expId) : null;
-  const w = existing ? getWork(existing.workId) : (workId ? getWork(workId) : null);
-  if (!w && !existing) {
-    toast('先选一部作品');
-    go('#/works');
+  /* 从「记一次体验」进来时没有指定作品，默认取第一部，弹窗里仍可切换 */
+  const w = existing ? getWork(existing.workId) : (workId ? getWork(workId) : liveWorks()[0] || null);
+  if (!w) {
+    toast(liveWorks().length ? '作品不存在' : '先添加一部作品');
+    go(liveWorks().length ? '#/works' : '#/new');
     return;
   }
   draft = existing
-    ? Object.assign({}, existing, { progress: Object.assign({}, existing.progress) })
+    ? Object.assign({}, existing, { workId: w.id, progress: Object.assign({}, existing.progress) })
     : {
       id: '',
       workId: w.id,
@@ -205,8 +206,7 @@ export const actions = {
     const ok = await confirmDialog({ title: '删除这条体验记录？', desc: '作品的其它记录不受影响。', confirmText: '删除', danger: true });
     if (!ok) return;
     await deleteExperience(el.dataset.id);
-    const modal = document.querySelector('.modal-backdrop.is-on');
-    if (modal) modal.remove();
+    closeModal();
     draft = null;
     toast('已删除');
     go(rec ? '#/work/' + rec.workId : '#/works');

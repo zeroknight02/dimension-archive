@@ -9,8 +9,9 @@ import {
   data, liveWorks, getWork, bucketOf, coverUrl, setting, dueReminders,
   latestExperience, experiencesOf, sessionsOf, detailsOf, progressLine, bumpProgress, finishedDate
 } from '../core/repo.js';
+import { goalProgress } from './plans.js';
 import { typeDef } from '../core/schema.js';
-import { pref, ui, go } from '../core/state.js';
+import { ui, go } from '../core/state.js';
 import { icon, toast, openModal } from '../core/ui.js';
 import { esc, initials, coverColor, ratingShort, truncate, fmtHours } from '../core/format.js';
 
@@ -88,9 +89,10 @@ function build() {
   expiring.sort((a, b2) => a.days - b2.days);
 
   const due = dueReminders(7);
-  const goals = pref('goalCount') || 0;
+  /* 年度目标取「目标」模块里今年的第一条，进度实时算；没有设目标就不显示这一块 */
+  const goal = (data.goals || []).filter((g) => String(g.year) === String(year))[0] || null;
 
-  return { works, b, exps, monthExps, yearDone, doing, expiring, due, goals, year };
+  return { works, b, exps, monthExps, yearDone, doing, expiring, due, goal, year };
 }
 
 function quickActions() {
@@ -386,12 +388,17 @@ export function homeView() {
       '</div></section>';
   }
 
-  if (has('goals') && s.goals) {
-    const pct = Math.min(100, Math.round(s.yearDone.length / s.goals * 100));
+  if (has('goals') && s.goal) {
+    const target = Number(s.goal.target) || 0;
+    const cur = goalProgress(s.goal);
+    const pct = target ? Math.min(100, Math.round(cur / target * 100)) : 0;
     html += '<section class="section"><div class="section-head"><h2 class="section-title">今年目标</h2>' +
-      '<span class="section-note">' + s.yearDone.length + ' / ' + s.goals + '</span></div>' +
-      '<div class="card"><div class="bar"><i style="width:' + pct + '%"></i></div>' +
-      '<p class="muted" style="font-size:11.5px;margin-top:8px">完成 ' + pct + '%，还差 ' + Math.max(0, s.goals - s.yearDone.length) + ' 部。</p></div></section>';
+      '<a class="btn btn-ghost btn-xs" href="#/plans">管理</a></div>' +
+      '<div class="card"><div class="row-flex" style="justify-content:space-between;margin-bottom:8px">' +
+      '<span style="font-size:12.5px">' + esc(s.goal.title || '年度目标') + '</span>' +
+      '<b class="mono">' + cur + ' / ' + target + '</b></div>' +
+      '<div class="bar"><i style="width:' + pct + '%"></i></div>' +
+      '<p class="muted" style="font-size:11.5px;margin-top:8px">完成 ' + pct + '%，还差 ' + Math.max(0, target - cur) + '。</p></div></section>';
   }
 
   return html;

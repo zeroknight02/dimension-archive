@@ -6,9 +6,9 @@
 
 import { data, saveCategory, removeCategory, categoryTree, saveTag, removeTag, topics, liveWorks, worksWithTag, saveWork, detailsOf } from '../core/repo.js';
 import { ui, go } from '../core/state.js';
-import { icon, toast, openModal, confirmDialog, emptyState, promptDialog } from '../core/ui.js';
+import { icon, toast, openModal, confirmDialog, emptyState, promptDialog, closeModal } from '../core/ui.js';
 import { esc, initials, coverColor } from '../core/format.js';
-import { saveCoverPair, imageUrl } from '../core/repo.js';
+import { saveCover, imageUrl } from '../core/repo.js';
 
 export function taxonomyView() {
   const tab = ui.taxonomyTab || 'cats';
@@ -129,11 +129,13 @@ function openTag(id) {
         '<option value="' + x.id + '">#' + esc(x.name) + '</option>').join('') + '</select></label>',
     actions: [
       { label: '删除标签', value: 'del', variant: 'danger' },
-      { label: '关闭', value: null, variant: 'ghost' }
+      { label: '关闭', value: null, variant: 'ghost' },
+      { label: '合并到所选', value: 'merge', variant: 'primary' }
     ]
   }).then(async (v) => {
-    const sel = document.getElementById('tag-merge');
-    if (sel && sel.value) {
+    if (v === 'merge') {
+      const sel = document.getElementById('tag-merge');
+      if (!sel || !sel.value) { toast('先选择要合并到的标签', 'error'); return; }
       await mergeTag(id, sel.value);
       toast('已合并');
       go('#/taxonomy');
@@ -193,12 +195,12 @@ function openTopic(id) {
         const f = cov.files && cov.files[0];
         cov.value = '';
         if (!f) return;
-        const pair = await saveCoverPair(f);
-        if (pair.cover) {
-          d.cover = pair.cover;
+        const coverId = await saveCover(f);
+        if (coverId) {
+          d.cover = coverId;
           toast('封面已更新');
           const prev = root.querySelector('.cover-pick-prev');
-          if (prev) prev.innerHTML = '<img src="' + imageUrl(pair.cover) + '" alt="">';
+          if (prev) prev.innerHTML = '<img src="' + imageUrl(coverId) + '" alt="">';
         }
       });
       root.querySelectorAll('[data-work]').forEach((cb) => {
@@ -238,8 +240,7 @@ export const actions = {
     const ok = await confirmDialog({ title: '删除这个专题？', desc: '作品本身不受影响。', confirmText: '删除', danger: true });
     if (!ok) return;
     await topics.hardRemove(el.dataset.id);
-    const modal = document.querySelector('.modal-backdrop.is-on');
-    if (modal) modal.remove();
+    closeModal();
     toast('已删除');
     go('#/taxonomy');
   }

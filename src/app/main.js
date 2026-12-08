@@ -4,10 +4,10 @@
    说明书 16.5 / 16.9 / 16.10
    ========================================================== */
 
-import { loadAll, loadImages, buildSearchIndex, onChange } from './../core/repo.js';
+import { loadAll, loadImages, buildSearchIndex, onChange, onRemoteChange } from './../core/repo.js';
 import * as repo from './../core/repo.js';
 import { loadPrefs, pref, ui, parseRoute, go } from './../core/state.js';
-import { icon, toast, openModal, emptyState } from './../core/ui.js';
+import { icon, toast, openModal, emptyState, hasModal } from './../core/ui.js';
 import { esc } from './../core/format.js';
 import { checkTimeout, setAutoLock, isUnlocked } from './../core/crypto.js';
 import { runDemoFromUrl, takeDemoNotice } from './../core/demo.js';
@@ -62,7 +62,15 @@ const ACTIONS = Object.assign({},
   gameActions, trackActions, perActions, musicActions, noteActions, updActions,
   {
     go: (el) => { if (el.dataset.to) go(el.dataset.to); },
-    back: () => go(backTarget())
+    back: () => go(backTarget()),
+    'reload-app': () => location.reload(),
+    /* 侧栏的主题按钮：深浅切换并记住选择 */
+    theme: () => {
+      const next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+      pref('theme', next);
+      applyTheme(next);
+      if (ui.route.name === 'settings') render({ keepScroll: true });
+    }
   }
 );
 
@@ -264,7 +272,8 @@ function afterRender() {
   }
   if (r.name === 'settings') paintStorage();
   if (r.name === 'graph') bindGraph(document.getElementById('view'));
-  if ((r.name === 'works' || r.name === 'work') && isSplit()) bindShotUpload(document.getElementById('view'));
+  /* 作品详情在单栏、双栏、宽屏都会渲染截图区，所以只要有详情就要绑定上传 */
+  if (r.name === 'work' || (r.name === 'works' && isSplit())) bindShotUpload(document.getElementById('view'));
   if (r.name === 'assistant') bindAI(document.getElementById('view'));
   if (r.name === 'assistant' && ui.route.id === 'ai') {
     const box = document.getElementById('view');
@@ -329,6 +338,9 @@ function bindBookSwipe() {
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
   if (!el) return;
+  /* 复选框 / 单选框交给 change 处理：在 click 里 preventDefault 会把勾选状态一起取消，
+     导致「开关」类动作永远拿到旧值。 */
+  if (el.matches('input[type="checkbox"], input[type="radio"]')) return;
   const name = el.dataset.action;
   const fn = ACTIONS[name];
   if (!fn) return;
@@ -338,6 +350,11 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('change', (e) => {
   const el = e.target;
+  /* 开关类动作：勾选状态已经变了，再执行动作 */
+  if (el.dataset && el.dataset.action && el.matches && el.matches('input[type="checkbox"], input[type="radio"]')) {
+    const fn = ACTIONS[el.dataset.action];
+    if (fn) fn(el, e);
+  }
   if (el.dataset && el.dataset.change === 'works-type') {
     ui.filter = Object.assign({}, ui.filter, { type: el.value });
     pref('works', Object.assign({}, pref('works') || {}, ui.filter));
@@ -398,15 +415,9 @@ document.addEventListener('input', (e) => {
 document.addEventListener('keydown', (e) => {
   const typing = /input|textarea|select/i.test(e.target.tagName || '') || e.target.isContentEditable;
 
-  if (e.key === 'Escape') {
-    const modal = document.querySelector('.modal-backdrop.is-on');
-    if (!modal && ui.route.name !== 'home') {
-      const back = document.querySelector('[data-action="back"], [data-action="go"][data-to="#/album"]');
-      if (back) return;
-    }
-  }
-
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+  /* 弹窗开着时，单键快捷键要让路：否则在确认框里按 n 会跳出新建页 */
+  if (hasModal()) return;
 
   if (e.key === '/') {
     e.preventDefault();
@@ -478,6 +489,12 @@ window.addEventListener('hashchange', () => {
   render();
 });
 
+/* 数据库被另一个标签页升级（新版本打开）后，本页的连接已被关闭，
+   继续保存会静默失败，所以直接提示刷新。 */
+window.addEventListener('db-versionchange', () => {
+  toast('数据已升级到新版本，请刷新页面继续使用', 'error');
+});
+
 /* 16.7 未保存修改：关闭 / 刷新前提示 */
 window.addEventListener('beforeunload', (e) => {
   if ((ui.route.name === 'new' || ui.route.name === 'edit') && ui.dirty) {
@@ -512,7 +529,7 @@ async function boot() {
     ui.booted = true;
     view.innerHTML = '<div class="page">' + emptyState('·', '数据库打不开',
       '浏览器可能处于无痕模式，或站点存储被禁用。换用普通窗口再试，或检查浏览器设置。',
-      '<button class="btn btn-ghost btn-sm" onclick="location.reload()">重试</button>') + '</div>';
+      '<button class="btn btn-ghost btn-sm" data-action="reload-app">重试</button>') + '</div>';
     return;
   }
 
@@ -544,6 +561,23 @@ async function boot() {
     render({ keepScroll: true });
   });
 
+  /* 另一个标签页写入后：重新读库，避免本页拿着旧快照把别人的修改覆盖掉 */
+  let remoteTimer = null;
+  onRemoteChange(() => {
+    clearTimeout(remoteTimer);
+    remoteTimer = setTimeout(async () => {
+      if (!ui.booted) return;
+      const editing = ui.route.name === 'new' || ui.route.name === 'edit';
+      await loadAll();
+      if (editing) {
+        /* 正在填表就不重绘，但要让用户知道数据已变，别再拿旧值保存 */
+        toast('另一个标签页有改动，保存前请核对内容', 'info');
+        return;
+      }
+      render({ keepScroll: true });
+    }, 220);
+  });
+
   document.getElementById('tabbar').innerHTML = navHTML();
   const navDesk = document.getElementById('nav-desktop');
   if (navDesk) navDesk.innerHTML = sideHTML();
@@ -567,28 +601,32 @@ async function boot() {
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     try {
       const reg = await navigator.serviceWorker.register('./service-worker.js', { scope: './' });
+      const offerUpdate = () => {
+        if (!reg.waiting || !navigator.serviceWorker.controller) return;
+        openModal({
+          title: '有新版本',
+          desc: '更新会在你确认后应用，当前编辑不会被强制刷新。',
+          body: '<p class="muted" style="font-size:12.5px">你正在录入的内容不会丢失。</p>',
+          actions: [
+            { label: '稍后', value: null, variant: 'ghost' },
+            { label: '刷新更新', value: 'ok', variant: 'primary' }
+          ]
+        }).then((v) => {
+          if (v === 'ok') {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+            setTimeout(() => location.reload(), 400);
+          }
+        });
+      };
       reg.addEventListener('updatefound', () => {
         const sw = reg.installing;
         if (!sw) return;
         sw.addEventListener('statechange', () => {
-          if (sw.state === 'installed' && navigator.serviceWorker.controller) {
-            openModal({
-              title: '有新版本',
-              desc: '更新会在你确认后应用，当前编辑不会被强制刷新。',
-              body: '<p class="muted" style="font-size:12.5px">你正在录入的内容不会丢失。</p>',
-              actions: [
-                { label: '稍后', value: null, variant: 'ghost' },
-                { label: '刷新更新', value: 'ok', variant: 'primary' }
-              ]
-            }).then((v) => {
-              if (v === 'ok' && reg.waiting) {
-                reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-                setTimeout(() => location.reload(), 400);
-              }
-            });
-          }
+          if (sw.state === 'installed') offerUpdate();
         });
       });
+      /* 上次打开时已经装好、但用户点了「稍后」的更新，这次启动要再提示一次 */
+      offerUpdate();
     } catch (e) { /* 离线能力失败不影响使用 */ }
   }
 

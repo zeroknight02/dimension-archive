@@ -259,12 +259,12 @@ export function timelineView() {
     });
   }
 
-  data.reviews.filter((r) => !r.deletedAt).forEach((r) => {
+  if (kinds.review !== false) data.reviews.filter((r) => !r.deletedAt).forEach((r) => {
     const w = r.workId ? getWork(r.workId) : null;
     push(r.date || (r.createdAt || '').slice(0, 10), 'review', r.title || '总结',
       (w ? '关于《' + w.title + '》' : '独立文章') + ' · ' + (r.type || ''), 'read-review', r.id, w ? w.id : '');
   });
-  data.excerpts.filter((e) => !e.deletedAt).forEach((e) => {
+  if (kinds.excerpt !== false) data.excerpts.filter((e) => !e.deletedAt).forEach((e) => {
     push(e.date || (e.createdAt || '').slice(0, 10), 'excerpt', String(e.content || '').slice(0, 28), '摘抄', 'edit-excerpt', e.id, e.workId || '');
   });
 

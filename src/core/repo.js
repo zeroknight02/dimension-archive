@@ -81,6 +81,30 @@ export function emit() {
   listeners.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } });
 }
 
+/* ---------------- 跨标签页同步 ----------------
+   同一个浏览器开了多个标签页时，各自持有一份内存快照。
+   任何写入都广播一次，其它标签页据此重新读库，避免用旧快照覆盖别人的修改。
+   注意：只在写操作里广播，不要挂进 emit()——loadAll 也会 emit，
+   那样会变成两个标签页互相触发重载的死循环。 */
+const CHANNEL = (typeof BroadcastChannel !== 'undefined') ? new BroadcastChannel('dimension-archive-sync') : null;
+
+let bcTimer = null;
+function broadcast() {
+  if (!CHANNEL || bcTimer) return;
+  /* 节流：批量导入可能连续写几百行，不需要为每一行通知一次 */
+  bcTimer = setTimeout(() => {
+    bcTimer = null;
+    try { CHANNEL.postMessage({ at: Date.now() }); } catch (e) { /* 忽略：同步失败不影响本页 */ }
+  }, 250);
+}
+
+export function onRemoteChange(fn) {
+  if (!CHANNEL || typeof fn !== 'function') return () => {};
+  const handler = () => { try { fn(); } catch (e) { console.error(e); } };
+  CHANNEL.addEventListener('message', handler);
+  return () => CHANNEL.removeEventListener('message', handler);
+}
+
 /* 数据变更订阅：界面入口在这里挂 render，任何 save/remove 后都能自动刷新 */
 export function onChange(fn) {
   listeners.add(fn);
@@ -204,6 +228,7 @@ export async function saveSetting(key, value) {
   const res = await db.put(STORES.settings, { k: key, value, updatedAt: nowISO() });
   if (!res.ok) { data.writeError = res.error || '写入失败'; return false; }
   data.settings[key] = value;
+  broadcast();
   return true;
 }
 
@@ -389,8 +414,27 @@ export async function saveWork(work, fields) {
     logStatus(row.id, prev.status, row.status);
   }
   data.details[row.id] = detailRow;
+  /* 封面/缩略图换掉之后，把不再被任何地方引用的旧图删掉。
+     不做这一步的话，每换一次封面就多留两份图（100–300KB），
+     几十次之后附件表里全是没人用的孤儿。 */
+  if (prev && (prev.cover !== row.cover || prev.thumb !== row.thumb)) {
+    const stale = [prev.cover, prev.thumb].filter((x) => x && x !== row.cover && x !== row.thumb);
+    if (stale.length) {
+      const spines = Object.keys(data.settings.spineArt || {}).map((k) => data.settings.spineArt[k]);
+      const stillUsed = (id) => data.works.some((x) => x.cover === id || x.thumb === id)
+        || data.topics.some((t) => t.cover === id)
+        || data.creators.some((c) => c.photo === id)
+        || spines.indexOf(id) >= 0;
+      const gone = stale.filter((id) => !stillUsed(id));
+      if (gone.length) deleteAttachments(gone);
+    }
+  }
   emit();
   fire('workSaved', { work: row, fields: detailRow.fields, isNew: !prev });
+  broadcast();
+  /* 第一次真正写入后申请持久化存储：浏览器在磁盘紧张时会优先清理「非持久」站点，
+     这条档案不能靠运气。失败也不打扰用户，设置页里能看到当前状态。 */
+  if (!prev) ensurePersist();
   return { ok: true, work: row };
 }
 
@@ -404,6 +448,7 @@ export async function deleteWork(id) {
   const i = data.works.findIndex((x) => x.id === id);
   if (i >= 0) data.works[i] = row;
   emit();
+  broadcast();
   return { ok: true };
 }
 
@@ -415,11 +460,102 @@ export async function restoreWork(id) {
   if (!res.ok) return false;
   Object.assign(w, row);
   emit();
+  broadcast();
   return true;
 }
 
 export function deletedWorks() {
   return data.works.filter((w) => w.deletedAt).sort((a, b) => (b.deletedAt || '').localeCompare(a.deletedAt || ''));
+}
+
+/* 永久删除：作品本体、详情、关联记录、图片全部从库里抹掉。
+   与 deleteWork 的区别是那个只打删除标记、还能恢复；这个不可撤销。
+   opts.skipAttachments 用于「清空回收站」——批量删完只清理一次附件，
+   否则每部作品都要全库扫一遍。 */
+export async function purgeWork(id, opts) {
+  const w = data.works.find((x) => x.id === id);
+  if (!w) return { ok: false, error: '作品不存在' };
+  const counts = {};
+  const bump = (k) => { counts[k] = (counts[k] || 0) + 1; };
+
+  /* 完全依附于作品的记录：一并删除 */
+  const pairs = [
+    [STORES.experiences, 'experiences'], [STORES.reviews, 'reviews'], [STORES.excerpts, 'excerpts'],
+    [STORES.resources, 'resources'], [STORES.collections, 'collections'], [STORES.physical, 'physical'],
+    [STORES.achievements, 'achievements'], [STORES.playthroughs, 'playthroughs'], [STORES.tracks, 'tracks'],
+    [STORES.episodes, 'episodes'], [STORES.sessions, 'sessions'], [STORES.statusLog, 'statusLog']
+  ];
+  for (const [store, key] of pairs) {
+    const rows = data[key].filter((r) => r.workId === id);
+    for (const r of rows) {
+      const res = await db.del(store, r.id);
+      if (res.ok) {
+        const i = data[key].findIndex((x) => x.id === r.id);
+        if (i >= 0) data[key].splice(i, 1);
+        bump(key);
+      }
+    }
+  }
+
+  /* 人物关系 */
+  for (const wc of data.workCreators.filter((x) => x.workId === id)) {
+    const res = await db.del(STORES.work_creators, wc.id);
+    if (res.ok) {
+      const i = data.workCreators.findIndex((x) => x.id === wc.id);
+      if (i >= 0) data.workCreators.splice(i, 1);
+      bump('workCreators');
+    }
+  }
+
+  /* 双向关联 */
+  const nodeKey = 'work:' + id;
+  for (const l of data.links.filter((x) => x.source === nodeKey || x.target === nodeKey)) {
+    const res = await db.del(STORES.links, l.id);
+    if (res.ok) {
+      const i = data.links.findIndex((x) => x.id === l.id);
+      if (i >= 0) data.links.splice(i, 1);
+      bump('links');
+    }
+  }
+
+  /* 专题 / 系列 / 笔记里只是引用，把这一项摘掉即可 */
+  for (const t of data.topics.filter((x) => (x.workIds || []).indexOf(id) >= 0)) {
+    await topics.save(Object.assign({}, t, { workIds: t.workIds.filter((x) => x !== id) }));
+    bump('topics');
+  }
+  for (const s of data.series.filter((x) => (x.workIds || []).indexOf(id) >= 0)) {
+    await series.save(Object.assign({}, s, { workIds: s.workIds.filter((x) => x !== id) }));
+    bump('series');
+  }
+  for (const n of data.notes.filter((x) => (x.workIds || []).indexOf(id) >= 0)) {
+    await notes.save(Object.assign({}, n, { workIds: n.workIds.filter((x) => x !== id) }));
+    bump('notes');
+  }
+
+  /* 借还、支出是独立发生的事实，不能因为作品没了就丢账，只断开关联 */
+  for (const l of data.loans.filter((x) => x.workId === id)) {
+    await loans.save(Object.assign({}, l, { workId: '' }));
+  }
+  for (const e of data.expenses.filter((x) => x.workId === id)) {
+    await expenses.save(Object.assign({}, e, { workId: '' }));
+  }
+
+  /* 详情表主键是 workId */
+  await db.del(STORES.details, id);
+  delete data.details[id];
+
+  const res = await db.del(STORES.works, id);
+  if (!res.ok) return { ok: false, error: res.error };
+  const wi = data.works.findIndex((x) => x.id === id);
+  if (wi >= 0) data.works.splice(wi, 1);
+
+  if (!opts || !opts.skipAttachments) {
+    const cleaned = await cleanupUnusedAttachments();
+    counts.attachments = cleaned.removed || 0;
+  }
+  emit();
+  broadcast();
+  return { ok: true, counts };
 }
 
 /* ---------------- 体验记录 ---------------- */
@@ -442,6 +578,7 @@ export async function saveExperience(rec) {
   /* 状态回写到作品，保证列表口径一致 */
   await syncWorkStatus(row.workId);
   emit();
+  broadcast();
   fire('experienceSaved', { record: row, work: getWork(row.workId) });
   return { ok: true, record: row };
 }
@@ -449,13 +586,14 @@ export async function saveExperience(rec) {
 export async function deleteExperience(id) {
   const rec = data.experiences.find((e) => e.id === id);
   if (!rec) return false;
-  const row = Object.assign({}, rec, { deletedAt: nowISO(), updatedAt: nowISO() });
-  const res = await db.put(STORES.experiences, row);
+  /* 体验记录没有回收站：删除就是真删，软删只会把数据留在库里又永远看不到 */
+  const res = await db.del(STORES.experiences, id);
   if (!res.ok) return false;
   const i = data.experiences.findIndex((e) => e.id === id);
-  if (i >= 0) data.experiences[i] = row;
+  if (i >= 0) data.experiences.splice(i, 1);
   await syncWorkStatus(rec.workId);
   emit();
+  broadcast();
   return true;
 }
 
@@ -471,6 +609,39 @@ async function syncWorkStatus(workId) {
     const i = data.works.findIndex((x) => x.id === workId);
     if (i >= 0) data.works[i] = row;
   }
+}
+
+/* 换主密码 / 重置账号库：账号密文与 vault 设置必须在同一个事务里写，
+   否则中途失败会出现「vault 已换、密文还是旧的」——所有密码都解不开。 */
+export async function applyVaultChange(rows, vaultMeta) {
+  const list = rows || [];
+  const res = await db.tx([STORES.accounts, STORES.settings], 'readwrite', (tx) => {
+    const accStore = tx.objectStore(STORES.accounts);
+    list.forEach((r) => accStore.put(r));
+    const setStore = tx.objectStore(STORES.settings);
+    if (vaultMeta) setStore.put({ k: 'vault', value: vaultMeta, updatedAt: nowISO() });
+    else setStore.delete('vault');
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  list.forEach((r) => {
+    const i = data.accounts.findIndex((a) => a.id === r.id);
+    if (i >= 0) data.accounts[i] = r;
+  });
+  if (vaultMeta) data.settings.vault = vaultMeta;
+  else delete data.settings.vault;
+  emit();
+  broadcast();
+  return { ok: true };
+}
+
+let persistAsked = false;
+async function ensurePersist() {
+  if (persistAsked) return;
+  persistAsked = true;
+  try {
+    const st = await db.persistState();
+    if (st.supported && !st.persisted) await db.requestPersist();
+  } catch (e) { /* 不支持就算了 */ }
 }
 
 /* ---------------- 通用表读写 ---------------- */
@@ -490,6 +661,7 @@ function simpleStore(storeName, listKey, idPrefix) {
       const i = data[listKey].findIndex((x) => x.id === row.id);
       if (i >= 0) data[listKey][i] = row; else data[listKey].push(row);
       emit();
+      broadcast();
       return { ok: true, row };
     },
     async remove(id) {
@@ -501,6 +673,7 @@ function simpleStore(storeName, listKey, idPrefix) {
       const i = data[listKey].findIndex((x) => x.id === id);
       if (i >= 0) data[listKey][i] = row;
       emit();
+      broadcast();
       return true;
     },
     async hardRemove(id) {
@@ -509,6 +682,7 @@ function simpleStore(storeName, listKey, idPrefix) {
       const i = data[listKey].findIndex((x) => x.id === id);
       if (i >= 0) data[listKey].splice(i, 1);
       emit();
+      broadcast();
       return true;
     },
     list() {
@@ -569,7 +743,11 @@ export async function copyWork(id) {
     createdAt: '',
     updatedAt: '',
     deletedAt: null,
-    statusLog: undefined
+    statusLog: undefined,
+    /* 数组要复制一份：浅拷贝会让副本和原件共用同一个 tagIds / shots，
+       以后任何一处原地修改都会把另一处也改掉 */
+    tagIds: (w.tagIds || []).slice(),
+    shots: (w.shots || []).map((x) => Object.assign({}, x))
   });
   const res = await saveWork(row, Object.assign({}, detailsOf(id)));
   return res;
@@ -604,8 +782,10 @@ export function readingStats(workId) {
   const dates = [...new Set(list.map((s) => s.date))].sort().reverse();
   let streak = 0;
   const d = new Date();
+  const localKey = (x) => x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
   for (let i = 0; i < 400; i++) {
-    const key = d.toISOString().slice(0, 10);
+    /* 用本地日期：toISOString 是 UTC，东八区凌晨会算成昨天 */
+    const key = localKey(d);
     if (dates.indexOf(key) >= 0) { streak++; d.setDate(d.getDate() - 1); }
     else if (i === 0) { d.setDate(d.getDate() - 1); }
     else break;
@@ -653,6 +833,18 @@ export function worksOfCreator(creatorId) {
   return liveWorks().filter((w) => ids.has(w.id));
 }
 
+/* 删除人物：连带解除作品关联，否则 workCreators 会留下指向已删人物的孤儿记录 */
+export async function removeCreator(id) {
+  const ok = await creators.remove(id);
+  if (!ok) return false;
+  const stale = data.workCreators.filter((x) => x.creatorId === id);
+  for (const wc of stale) await db.del(STORES.work_creators, wc.id);
+  data.workCreators = data.workCreators.filter((x) => x.creatorId !== id);
+  emit();
+  broadcast();
+  return true;
+}
+
 export async function linkCreator(workId, creatorId, role) {
   const exists = data.workCreators.find((x) => x.workId === workId && x.creatorId === creatorId && x.role === role);
   if (exists) return exists;
@@ -661,6 +853,7 @@ export async function linkCreator(workId, creatorId, role) {
   if (!res.ok) return null;
   data.workCreators.push(row);
   emit();
+  broadcast();
   return row;
 }
 
@@ -691,6 +884,7 @@ export async function addLink(source, target, relation) {
   if (!res.ok) return null;
   data.links.push(row);
   emit();
+  broadcast();
   return row;
 }
 
@@ -735,6 +929,7 @@ export async function saveCategory(row) {
   const i = data.categories.findIndex((x) => x.id === next.id);
   if (i >= 0) data.categories[i] = next; else data.categories.push(next);
   emit();
+  broadcast();
   return { ok: true, row: next };
 }
 
@@ -751,6 +946,7 @@ export async function removeCategory(id) {
     w.categoryId = '';
   }
   emit();
+  broadcast();
   return true;
 }
 
@@ -779,6 +975,7 @@ export async function saveTag(row) {
   const i = data.tags.findIndex((x) => x.id === next.id);
   if (i >= 0) data.tags[i] = next; else data.tags.push(next);
   emit();
+  broadcast();
   return { ok: true, row: next };
 }
 
@@ -800,6 +997,7 @@ export async function removeTag(id) {
     }
   }
   emit();
+  broadcast();
   return true;
 }
 
@@ -1285,7 +1483,10 @@ export async function saveAttachmentFile(file) {
   return { id, name: file.name || 'attachment', size: file.size, mimeType: file.type || '' };
 }
 
-const fileBlobs = new Map();
+/* 两个缓存分开存：以前共用一个 Map，先取过 Blob 再取 URL 时
+   会把 Blob 对象当成地址塞进 <img src>，图片就白了。 */
+const fileBlobs = new Map();   // id -> Blob
+const fileUrls = new Map();    // id -> objectURL
 
 export async function attachmentBlob(id) {
   if (fileBlobs.has(id)) return fileBlobs.get(id);
@@ -1298,11 +1499,11 @@ export async function attachmentBlob(id) {
 export async function attachmentUrl(id) {
   if (!id) return '';
   if (imageUrls.has(id)) return imageUrls.get(id);
-  if (fileBlobs.has(id)) return fileBlobs.get(id);
+  if (fileUrls.has(id)) return fileUrls.get(id);
   const blob = await attachmentBlob(id);
   if (!blob) return '';
   const url = URL.createObjectURL(blob);
-  fileBlobs.set(id, url);
+  fileUrls.set(id, url);
   return url;
 }
 
@@ -1312,7 +1513,11 @@ export async function deleteAttachments(ids) {
     try { await db.del(STORES.attachments, id); } catch (e) { /* ignore */ }
     imageUrls.delete(id);
     fileBlobs.delete(id);
+    const oldUrl = fileUrls.get(id);
+    if (oldUrl) { try { URL.revokeObjectURL(oldUrl); } catch (e) { /* ignore */ } }
+    fileUrls.delete(id);
   }
+  broadcast();
 }
 
 export function humanSize(bytes) {
@@ -1470,16 +1675,31 @@ export async function attachmentStats() {
 export async function cleanupUnusedAttachments() {
   const all = await db.getAll(STORES.attachments);
   const used = new Set();
+  /* 枚举字段太容易漏（创作者头像、专题封面就漏过），
+     改成扫一遍所有数据里长得像附件 id 的字符串 */
+  const ATT_ID = /^(img|thm|rimg|file|spine|att)_[A-Za-z0-9_]+$/;
+  const walk = (v) => {
+    if (typeof v === 'string') { if (ATT_ID.test(v)) used.add(v); return; }
+    if (!v || typeof v !== 'object') return;
+    if (Array.isArray(v)) { v.forEach(walk); return; }
+    Object.keys(v).forEach((k) => walk(v[k]));
+  };
+  walk(data.works);
+  walk(data.reviews);
+  walk(data.physical);
+  walk(data.creators);
+  walk(data.topics);
+  walk(data.collections);
+  walk(data.resources);
+  walk(data.notes);
+  walk(data.settings);
+  /* 兼容旧数据里不符合命名规则的 id：已知字段再显式收一遍 */
   const add = (id) => { if (id) used.add(id); };
-  data.works.forEach((w) => {
-    add(w.cover); add(w.thumb);
-    (w.shots || []).forEach((x) => add(x && x.id));
-  });
-  data.reviews.forEach((r) => {
-    (r.images || []).forEach((x) => add(x && x.id));
-    (r.files || []).forEach((x) => add(x && x.id));
-  });
+  data.works.forEach((w) => { add(w.cover); add(w.thumb); (w.shots || []).forEach((x) => add(x && x.id)); });
+  data.reviews.forEach((r) => { (r.images || []).forEach((x) => add(x && x.id)); (r.files || []).forEach((x) => add(x && x.id)); });
   data.physical.forEach((p2) => add(p2.photo));
+  data.creators.forEach((c) => add(c.photo));
+  data.topics.forEach((t) => add(t.cover));
   const spines = data.settings.spineArt || {};
   Object.keys(spines).forEach((k) => add(spines[k]));
 
@@ -1492,6 +1712,12 @@ export async function cleanupUnusedAttachments() {
       removed += 1;
       freed += Number(a.size) || (a.data && a.data.size) || 0;
       imageUrls.delete(a.id);
+      fileBlobs.delete(a.id);
+      const oldUrl = fileUrls.get(a.id);
+      if (oldUrl) {
+        try { URL.revokeObjectURL(oldUrl); } catch (e) { /* ignore */ }
+        fileUrls.delete(a.id);
+      }
     }
   }
   return { removed, freed };

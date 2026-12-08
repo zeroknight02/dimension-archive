@@ -117,7 +117,8 @@ function addIssue(key, year, no) {
   startNew(type, false, {
     title: name,
     year: year || String(new Date().getFullYear()),
-    fields: { magName: name, issueNo: no || '' , issueDate: (year || new Date().getFullYear()) + '-01-01' }
+    /* 只知道年份时不要编造具体出版日，留给用户补 */
+    fields: { magName: name, issueNo: no || '', issueDate: '' }
   });
 }
 
@@ -143,7 +144,7 @@ export const actions = {
       startNew(type, false, {
         title: name.trim(),
         year,
-        fields: { magName: name.trim(), issueNo: no, issueDate: year ? year + '-01-01' : '' }
+        fields: { magName: name.trim(), issueNo: no, issueDate: '' }
       });
     });
   },

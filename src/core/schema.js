@@ -368,8 +368,10 @@ export const TYPES = [
   T('mobilegame', '手机游戏', 'game', { statusSet: 'game', mode: 'percent', creator: '开发商', fields: GAME_FIELDS }),
   T('consolegame', '主机游戏', 'game', { statusSet: 'game', mode: 'percent', creator: '开发商', fields: GAME_FIELDS }),
   T('indiegame', '独立游戏', 'game', { statusSet: 'game', mode: 'percent', creator: '开发商', fields: GAME_FIELDS }),
-  T('boardgame', '桌游', 'game', { statusSet: 'game', mode: 'single', creator: '设计师', fields: ['publisher', 'releaseDate', 'players', 'ageRating', 'runtime', 'gameType', 'buyPrice', 'buyDate', 'source', 'link'] }),
-  T('cardgame', '卡牌游戏', 'game', { statusSet: 'game', mode: 'single', creator: '设计师', fields: ['publisher', 'releaseDate', 'players', 'ageRating', 'runtime', 'gameType', 'buyPrice', 'buyDate', 'source', 'link'] }),
+  T('boardgame', '桌游', 'game', { statusSet: 'game', mode: 'single', creator: '设计师', fields: ['publisher', 'releaseDate', 'gameType', 'platforms', 'players', 'ageRating', 'runtime',
+    'physicalEdition', 'cardCode', 'targetPrice', 'buyCurrency', 'buyPrice', 'buyDate', 'shelfDate', 'source', 'link'] }),
+  T('cardgame', '卡牌游戏', 'game', { statusSet: 'game', mode: 'single', creator: '设计师', fields: ['publisher', 'releaseDate', 'gameType', 'platforms', 'players', 'ageRating', 'runtime',
+    'physicalEdition', 'cardCode', 'targetPrice', 'buyCurrency', 'buyPrice', 'buyDate', 'shelfDate', 'source', 'link'] }),
   T('interactive', '互动叙事', 'game', { statusSet: 'game', mode: 'percent', creator: '开发商', fields: GAME_FIELDS })
 ];
 
@@ -426,12 +428,6 @@ export const ACCOUNT_CATEGORIES = [
 ];
 
 export const RELATION_TYPES = ['系列', '前传', '续作', '外传', '衍生', '改编', '重制', '同世界观', '同作者', '相关'];
-
-export const RATING_SCALES = [
-  { value: '10', label: '10 分制', max: 10, step: 0.5 },
-  { value: '5', label: '5 星制', max: 5, step: 0.5 },
-  { value: '100', label: '100 分制', max: 100, step: 1 }
-];
 
 
 

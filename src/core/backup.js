@@ -74,7 +74,9 @@ function sanitizeAccounts(rows, includeSecrets) {
 /* ---------------- 导出 ---------------- */
 
 export async function collectData(opts) {
-  const modules = (opts && opts.modules && opts.modules.length) ? opts.modules : ALL_MODULES.slice();
+  const modules = ((opts && opts.modules && opts.modules.length) ? opts.modules.slice() : ALL_MODULES.slice());
+  /* 设置里存着自定义类型/字段、书脊背景、首页布局等，缺了它恢复出来的不是同一套应用 */
+  if (modules.indexOf('settings') < 0) modules.push('settings');
   const includeSecrets = !!(opts && opts.includeSecrets);
   const out = {};
 
@@ -82,7 +84,10 @@ export async function collectData(opts) {
     if (!ALL_MODULES.includes(name)) continue;
     let rows = await db.getAll(name);
     if (name === 'accounts') rows = sanitizeAccounts(rows, includeSecrets);
-    if (name === 'settings') rows = rows.filter((r) => r.k !== 'vault' || includeSecrets);
+    /* 主密码相关与 AI 密钥默认不导出；它们是密文，但也没有必要跟着备份走 */
+    if (name === 'settings') {
+      rows = rows.filter((r) => includeSecrets || (r.k !== 'vault' && r.k !== 'llmKey'));
+    }
     out[name] = rows;
   }
 
@@ -246,6 +251,11 @@ export async function verifyChecksum(payload) {
 }
 
 /* 合并时的冲突与重复识别（说明书 5.10 / 9.3） */
+/* 备份可能被手工编辑过：任何模块的字段只接受数组，其余一律当空 */
+function rowsOf(v) {
+  return Array.isArray(v) ? v : [];
+}
+
 export function analyze(payload) {
   const incoming = payload.data || {};
   const conflict = {};
@@ -265,7 +275,7 @@ export function analyze(payload) {
   };
 
   ALL_MODULES.forEach((m) => {
-    const rows = incoming[m] || [];
+    const rows = rowsOf(incoming[m]);
     let added = 0;
     let same = 0;
     let changed = 0;
@@ -280,7 +290,7 @@ export function analyze(payload) {
   });
 
   /* 作品重复：同类型 + 标题相同 */
-  (incoming.works || []).forEach((w) => {
+  rowsOf(incoming.works).forEach((w) => {
     const hit = data.works.find((x) => !x.deletedAt && x.type === w.type &&
       String(x.title).trim().toLowerCase() === String(w.title).trim().toLowerCase());
     if (hit && hit.id !== w.id) duplicateWorks.push({ incoming: w, existing: hit });
@@ -289,17 +299,24 @@ export function analyze(payload) {
   return { conflict, duplicateWorks };
 }
 
-export async function applyImport(payload, mode) {
+export async function applyImport(payload, mode, opts) {
   const incoming = payload.data || {};
   const report = { inserted: {}, updated: {}, skipped: {}, attachments: 0, errors: [] };
 
   if (mode === 'restore') {
+    const keepAttachments = !!(opts && opts.keepAttachments);
+    /* 设置里可能有主密码校验数据与 AI 密钥：清库时先取出再放回，
+       避免导入一个旧备份把账号库变成「无法解锁」 */
+    const settingsRows = await db.getAll(STORES.settings);
+    const attachRows = keepAttachments ? await db.getAll(STORES.attachments) : [];
     await db.clearAll();
+    if (settingsRows.length) await db.putMany(STORES.settings, settingsRows);
+    if (attachRows.length) await db.putMany(STORES.attachments, attachRows);
   }
 
   /* 合并模式：同 ID 且更新时间更旧则跳过，避免用旧数据覆盖新数据 */
   const writeRows = async (storeName) => {
-    const rows = incoming[storeName] || [];
+    const rows = rowsOf(incoming[storeName]);
     let put = [];
     let skip = 0;
     let upd = 0;
@@ -327,7 +344,7 @@ export async function applyImport(payload, mode) {
   };
 
   for (const name of ALL_MODULES) {
-    if (!incoming[name]) continue;
+    if (!Array.isArray(incoming[name])) continue;
     await writeRows(name);
   }
 
@@ -337,6 +354,8 @@ export async function applyImport(payload, mode) {
 export async function writeAttachments(attachmentFiles) {
   let n = 0;
   for (const f of attachmentFiles || []) {
+    /* 只处理 zip 里的附件条目；结构不对就跳过，不能让一条坏数据中断整个恢复 */
+    if (!f || typeof f.name !== 'string' || !f.data || typeof f.name.replace !== 'function') continue;
     const id = f.name.replace('attachments/', '').replace(/\.[^.]+$/, '');
     if (!id) continue;
     const mime = mimeFromName(f.name);

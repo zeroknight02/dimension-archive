@@ -4,11 +4,11 @@
    推荐：只用你自己的记录做规则推荐，理由必须写明，不编造外部数据。
    ========================================================== */
 
-import { data, liveWorks, detailsOf, bucketOf, coverUrl, saveExperience } from '../core/repo.js';
+import { data, liveWorks, bucketOf, coverUrl, saveExperience } from '../core/repo.js';
 import { TYPES, typeDef } from '../core/schema.js';
 import { ui, go } from '../core/state.js';
 import { icon, toast, emptyState } from '../core/ui.js';
-import { esc, initials, coverColor } from '../core/format.js';
+import { esc, initials, coverColor, todayISO } from '../core/format.js';
 
 const SCOPES = [
   ['wish', '待体验'], ['all', '全部作品'], ['category', '某分类'], ['topic', '某专题'],
@@ -87,13 +87,12 @@ export function discoverView() {
 
   if (picked) {
     const cover = coverUrl(picked);
-    const d = detailsOf(picked.id);
     html += '<section class="disc-card">' +
       '<span class="disc-art" style="--cc:' + coverColor(picked.title) + '">' +
       (cover ? '<img src="' + esc(cover) + '" alt="">' : '<b>' + esc(initials(picked.title)) + '</b>') + '</span>' +
       '<h2 class="disc-title">' + esc(picked.title) + '</h2>' +
       '<p class="disc-sub">' + esc([typeDef(picked.type).label, picked.creator, picked.year].filter(Boolean).join(' · ')) + '</p>' +
-      (d.summary ? '<p class="disc-sum">' + esc(d.summary) + '</p>' : '') +
+      (picked.summary ? '<p class="disc-sum">' + esc(picked.summary) + '</p>' : '') +
       '<div class="disc-actions">' +
       '<button class="btn btn-ghost btn-sm" data-action="disc-roll">换一个</button>' +
       '<button class="btn btn-ghost btn-sm" data-action="disc-start" data-id="' + picked.id + '">开始体验</button>' +
@@ -148,6 +147,16 @@ function recommendPanel() {
   works.filter((w) => w.rating >= 8.5).forEach((w) => {
     byType[w.type] = byType[w.type] || [];
     byType[w.type].push(w);
+  });
+
+  /* 规则三：你在某类作品上给过高分，就推荐同类里还没打分的 */
+  Object.keys(byType).sort((a, b) => byType[b].length - byType[a].length).slice(0, 2).forEach((typeId) => {
+    works.filter((w) => w.type === typeId && !w.rating && ['wish', 'todo'].indexOf(bucketOf(w)) >= 0).forEach((w) => {
+      if (rows.length < 9 && !seen.has(w.id)) {
+        seen.add(w.id);
+        rows.push({ w, reason: '你在「' + typeDef(typeId).label + '」里给过高分' });
+      }
+    });
   });
 
   let html = '<section class="section" style="margin-top:26px"><div class="section-head">' +
@@ -208,7 +217,7 @@ export const actions = {
     const id = el.dataset.id;
     const res = await saveExperience({
       workId: id, experienceType: '首次', status: 'doing',
-      startDate: new Date().toISOString().slice(0, 10), endDate: '', progress: {}, rating: 0, note: ''
+      startDate: todayISO(), endDate: '', progress: {}, rating: 0, note: ''
     });
     if (!res.ok) { toast('创建记录失败', 'error'); return; }
     toast('已开始体验');

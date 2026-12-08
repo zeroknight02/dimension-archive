@@ -135,3 +135,22 @@ export function progressText(work, progress) {
   }
   return '';
 }
+
+/* 用户填的链接只允许 http/https/mailto；省略协议时补 https。
+   其它协议（javascript:、data: 等）一律丢弃，避免点开就执行脚本。 */
+export function safeUrl(u) {
+  const s = String(u == null ? '' : u).trim();
+  if (!s) return '';
+  if (/^(https?:|mailto:)/i.test(s)) return s;
+  if (/^[\w.-]+\.[a-z]{2,}(?:[/?#]|$)/i.test(s)) return 'https://' + s;
+  return '';
+}
+
+/* CSV 单元格。除了常规的引号/逗号/换行包裹，还要挡公式注入：
+   以 = + - @ 开头的文本（比如作品标题）在 Excel 里会被当公式执行，
+   前面加一个单引号让它保持纯文本（CWE-1236）。 */
+export function csvCell(v) {
+  let t = String(v == null ? '' : v);
+  if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+  return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+}

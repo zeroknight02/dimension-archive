@@ -9,7 +9,7 @@ import {
   liveWorks, getWork, saveTag, tagByName
 } from '../core/repo.js';
 import { ui, go } from '../core/state.js';
-import { icon, toast, openModal, confirmDialog, emptyState } from '../core/ui.js';
+import { icon, toast, openModal, confirmDialog, emptyState, closeModal } from '../core/ui.js';
 import { esc, todayISO, truncate } from '../core/format.js';
 import { knowledgeTabs, mdToHtml } from './reviews.js';
 
@@ -201,8 +201,7 @@ export const actions = {
     if (!ok) return;
     const res = await restoreNoteVersion(el.dataset.note, el.dataset.id);
     if (!res.ok) { toast(res.error || '恢复失败', 'error'); return; }
-    const m = document.querySelector('.modal-backdrop.is-on');
-    if (m) m.remove();
+    closeModal();
     toast('已恢复，可继续编辑');
     openNoteEditor(el.dataset.note);
   },
@@ -211,9 +210,8 @@ export const actions = {
     const ok = await confirmDialog({ title: '删除这篇笔记？', desc: '历史版本会一起删除，无法恢复。', confirmText: '删除', danger: true });
     if (!ok) return;
     for (const v of versionsOf(id)) await noteVersions.hardRemove(v.id);
-    await notes.remove(id);
-    const m = document.querySelector('.modal-backdrop.is-on');
-    if (m) m.remove();
+    await notes.hardRemove(id);
+    closeModal();
     toast('已删除');
     go('#/knowledge/notes');
   }

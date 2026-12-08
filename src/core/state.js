@@ -8,11 +8,9 @@ const KEY = 'dimension-archive.ui.v1';
 
 const DEFAULTS = {
   theme: 'dark',
-  density: 'normal',
   lastRoute: '#/home',
   backupAt: 0,
   backupNudgeOff: false,
-  ratingScale: '10',
   offTypes: {},
   album: {
     per: 1,
@@ -147,6 +145,7 @@ export const ui = {
   editing: null,
   dirty: false,
   suspendRender: false,
+  suspendRules: false,
   booted: false,
   bootError: '',
   loading: false,

@@ -9,7 +9,7 @@
    4. 不在用户编辑过程中强制刷新，新版本等待用户点「刷新」。
    ========================================================== */
 
-const VERSION = 'v28';
+const VERSION = 'v38';
 const CACHE = 'dimension-archive-' + VERSION;
 
 /* 核心文件：缺一个就用不了，必须全部成功 */
@@ -91,6 +91,14 @@ const CORE = [
   './assets/icons/apple-touch-icon.png'
 ];
 
+/* 3D 卡带模型：约 10MB。装在核心之后单独预缓存——
+   下载失败不阻断安装（离线时会退化成平面卡面，联网后由 fetch 兜底补上），
+   版本升级时从旧缓存搬运，不重复下载。 */
+const MODELS = [
+  './assets/cartridge/models/ns1.glb',
+  './assets/cartridge/models/ns2.glb'
+];
+
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
     const cache = await caches.open(CACHE);
@@ -105,6 +113,21 @@ self.addEventListener('install', (e) => {
         headers: res.headers
       }));
     }));
+    /* 模型尽力而为：失败只警告，不阻止本版本上线 */
+    await Promise.all(MODELS.map(async (url) => {
+      try {
+        const res = await fetch(new Request(url, { cache: 'reload' }));
+        if (!res || !res.ok) throw new Error('模型预缓存失败: ' + url);
+        const buf = await res.arrayBuffer();
+        await cache.put(url, new Response(buf, {
+          status: res.status,
+          statusText: res.statusText,
+          headers: res.headers
+        }));
+      } catch (err) {
+        console.warn('[SW]', err.message);
+      }
+    }));
   })());
   /* 不自动 skipWaiting：等用户确认刷新，避免打断编辑 */
 });
@@ -112,10 +135,17 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.map((k) => {
-      if (k !== CACHE && k.indexOf('dimension-archive-') === 0) return caches.delete(k);
-      return null;
-    }));
+    const olds = keys.filter((k) => k !== CACHE && k.indexOf('dimension-archive-') === 0);
+    const cache = await caches.open(CACHE);
+    /* 模型文件不随版本变化：旧缓存里有就直接搬，省下每次升级的 10MB */
+    for (const url of MODELS) {
+      if (await cache.match(url)) continue;
+      for (const k of olds) {
+        const hit = await caches.open(k).then((c) => c.match(url)).catch(() => null);
+        if (hit) { await cache.put(url, hit); break; }
+      }
+    }
+    await Promise.all(olds.map((k) => caches.delete(k)));
     await self.clients.claim();
   })());
 });

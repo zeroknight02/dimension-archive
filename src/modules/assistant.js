@@ -10,9 +10,9 @@ import {
   rules, saveTag, tagByName, topics, reminders, experiencesOf, reviews, setting,
   mergeWorks, addLink, entityKey
 } from '../core/repo.js';
-import { TYPES, typeDef, RULE_TRIGGERS, RULE_ACTIONS } from '../core/schema.js';
+import { TYPES, typeDef, statusOptions, RULE_TRIGGERS, RULE_ACTIONS } from '../core/schema.js';
 import { ui, go } from '../core/state.js';
-import { icon, toast, openModal, confirmDialog, emptyState, promptDialog } from '../core/ui.js';
+import { icon, toast, openModal, confirmDialog, emptyState, promptDialog, closeModal } from '../core/ui.js';
 import { esc, todayISO, fmtHours, ratingShort } from '../core/format.js';
 import {
   llmConfig, saveLLMConfig, clearLLMKey, chat, buildContext, contextToText, maskKey, LLM_DEFAULTS
@@ -217,7 +217,7 @@ export function answerQuestion(q) {
   }
   if (/花了多少钱|消费|支出/.test(s)) {
     const total = data.expenses.filter((e) => !e.deletedAt && inYear(e.date)).reduce((a, e) => a + (Number(e.amount) || 0), 0);
-    return { text: year + ' 年文化消费合计 ¥' + Math.round(total) + '，共 ' + data.expenses.filter((e) => inYear(e.date)).length + ' 笔。', link: '#/finance/expenses' };
+    return { text: year + ' 年文化消费合计 ¥' + Math.round(total) + '，共 ' + data.expenses.filter((e) => !e.deletedAt && inYear(e.date)).length + ' 笔。', link: '#/finance/expenses' };
   }
   if (/多少小时|时长/.test(s)) {
     let h = 0;
@@ -245,7 +245,8 @@ export function answerQuestion(q) {
     return { text: '还有 ' + open.length + ' 条借还没归还。', link: '#/loans' };
   }
   if (/提醒|待办|到期/.test(s)) {
-    const open = data.reminders.filter((r) => !r.deletedAt && !r.done);
+    const open = data.reminders.filter((r) => !r.deletedAt && !r.done)
+      .slice().sort((a, b) => String(a.date || '9999').localeCompare(String(b.date || '9999')));
     return { text: '有 ' + open.length + ' 条未完成提醒，最近一条是「' + (open[0] ? open[0].title : '无') + '」。', link: '#/plans' };
   }
   return {
@@ -350,7 +351,7 @@ function localStatsText(year) {
     '类型分布：' + Object.keys(byType).sort((a, b) => byType[b] - byType[a]).slice(0, 8).map((k) => k + ' ' + byType[k]).join('、'),
     '平均评分 ' + avg + '，打分作品 ' + rate.length + ' 部。',
     '本年文化消费 ' + Math.round(spend) + ' 元。',
-    '总结 ' + data.reviews.length + ' 篇，摘抄 ' + data.excerpts.length + ' 条。'
+    '总结 ' + data.reviews.filter((r) => !r.deletedAt).length + ' 篇，摘抄 ' + data.excerpts.filter((e) => !e.deletedAt).length + ' 条。'
   ].join('\n');
 }
 
@@ -584,57 +585,96 @@ async function pushRuleLog(entry) {
   await saveSetting('ruleLogs', list.slice(0, 40));
 }
 
-/* 规则执行：由 main 在启动时注册 */
+/* 规则执行：由 main 在启动时注册。
+   注意：runRules 内部会 saveWork，而 saveWork 会再次触发 workSaved 钩子；
+   必须用一个「正在执行」的闸门挡住，否则「记一条备注」这类规则会无限递归。 */
+let runningRules = false;
+
 export async function runRules(payload) {
-  if (undoing) return;
+  if (undoing || runningRules || ui.suspendRules) return;
   const list = rules.list().filter((r) => r.enabled !== false);
   if (!list.length) return;
-  const w = payload.work;
-  if (!w) return;
+  const seed = payload && payload.work;
+  if (!seed) return;
+  const trigger = payload.trigger || 'work_saved';
 
-  const runId = 'run_' + Date.now().toString(36);
-  const applied = [];
+  runningRules = true;
+  try {
+    const runId = 'run_' + Date.now().toString(36);
+    const applied = [];
 
-  for (const r of list) {
-    let hit = false;
-    if (r.trigger === 'work_saved') hit = true;
-    if (r.trigger === 'status_done') hit = bucketOf(w) === 'done';
-    if (r.trigger === 'rating_high') hit = (Number(w.rating) || 0) >= (Number(r.threshold) || 9);
-    if (!hit) continue;
+    for (const r of list) {
+      /* 每条规则执行前重新取一次：同一次保存里前面的规则可能刚改过标签/备注，
+         继续用旧对象会把刚写入的内容覆盖掉。 */
+      const w = getWork(seed.id);
+      if (!w) break;
 
-    if (r.action === 'add_tag' && r.value) {
-      let tag = tagByName(r.value);
-      if (!tag) tag = (await saveTag({ name: r.value })).row;
-      if (tag && (w.tagIds || []).indexOf(tag.id) < 0) {
-        await saveWork(Object.assign({}, w, { tagIds: (w.tagIds || []).concat([tag.id]) }), detailsOf(w.id));
-        applied.push({ type: 'tag', tagId: tag.id, label: '加标签 #' + tag.name });
+      let hit = false;
+      if (r.trigger === 'work_saved') hit = trigger === 'work_saved';
+      if (r.trigger === 'excerpt_added') hit = trigger === 'excerpt_added';
+      /* 状态/评分条件只在「保存作品」时判断，避免新增摘抄也重复触发 */
+      if (r.trigger === 'status_done') hit = trigger === 'work_saved' && bucketOf(w) === 'done';
+      if (r.trigger === 'rating_high') hit = trigger === 'work_saved' && (Number(w.rating) || 0) >= (Number(r.threshold) || 9);
+      if (!hit) continue;
+
+      if (r.action === 'add_tag' && r.value) {
+        let tag = tagByName(r.value);
+        if (!tag) {
+          const created = await saveTag({ name: r.value });
+          tag = created.ok ? created.row : null;
+        }
+        if (tag && (w.tagIds || []).indexOf(tag.id) < 0) {
+          const res = await saveWork(Object.assign({}, w, { tagIds: (w.tagIds || []).concat([tag.id]) }), detailsOf(w.id));
+          if (res.ok) applied.push({ type: 'tag', tagId: tag.id, label: '加标签 #' + tag.name });
+        }
+      }
+      if (r.action === 'add_to_topic' && r.value) {
+        const t = data.topics.find((x) => x.title === r.value);
+        if (t && (t.workIds || []).indexOf(w.id) < 0) {
+          const res = await topics.save(Object.assign({}, t, { workIds: (t.workIds || []).concat([w.id]) }));
+          if (res.ok) applied.push({ type: 'topic', topicId: t.id, label: '加入专题「' + t.title + '」' });
+        }
+      }
+      if (r.action === 'set_status' && r.value) {
+        /* 允许填状态键（done）或显示名（已完成） */
+        const opt = statusOptions(typeDef(w.type).statusSet).find((o) => o.value === r.value || o.label === r.value);
+        const nextStatus = opt ? opt.value : r.value;
+        if (w.status !== nextStatus) {
+          const from = w.status || '';
+          const res = await saveWork(Object.assign({}, w, { status: nextStatus }), detailsOf(w.id));
+          if (res.ok) applied.push({ type: 'status', from, to: nextStatus, label: '状态改为 ' + (opt ? opt.label : nextStatus) });
+        }
+      }
+      if (r.action === 'remind' && r.value) {
+        const title = r.value + '：' + w.title;
+        /* 同一天重复保存同一部作品不应反复堆同样的提醒 */
+        const exists = data.reminders.some((x) => !x.deletedAt && !x.done && x.title === title && x.date === todayISO());
+        if (!exists) {
+          const rem = await reminders.save({ id: '', title, date: todayISO(), repeat: 'none', note: '由规则生成' });
+          if (rem && rem.ok) applied.push({ type: 'reminder', reminderId: rem.row.id, label: '创建提醒「' + rem.row.title + '」' });
+        }
+      }
+      if (r.action === 'log' && r.value) {
+        const line = String(r.value);
+        /* 同一句已经写在最后一行时不重复追加 */
+        if (String(w.note || '').split('\n').slice(-1)[0] === line) continue;
+        const note = [w.note || '', line].filter(Boolean).join('\n');
+        const res = await saveWork(Object.assign({}, w, { note }), detailsOf(w.id));
+        if (res.ok) applied.push({ type: 'note', value: line, label: '记一条备注' });
       }
     }
-    if (r.action === 'add_to_topic' && r.value) {
-      const t = data.topics.find((x) => x.title === r.value);
-      if (t && (t.workIds || []).indexOf(w.id) < 0) {
-        await topics.save(Object.assign({}, t, { workIds: (t.workIds || []).concat([w.id]) }));
-        applied.push({ type: 'topic', topicId: t.id, label: '加入专题「' + t.title + '」' });
-      }
-    }
-    if (r.action === 'remind' && r.value) {
-      const rem = await reminders.save({ id: '', title: r.value + '：' + w.title, date: todayISO(), repeat: 'none', note: '由规则生成' });
-      if (rem && rem.ok) applied.push({ type: 'reminder', reminderId: rem.row.id, label: '创建提醒「' + rem.row.title + '」' });
-    }
-    if (r.action === 'log' && r.value) {
-      await saveWork(Object.assign({}, w, { note: [w.note || '', r.value].filter(Boolean).join('\n') }), detailsOf(w.id));
-      applied.push({ type: 'note', label: '记一条备注' });
-    }
-  }
 
-  if (applied.length) {
-    await pushRuleLog({
-      id: runId,
-      at: new Date().toISOString(),
-      workId: w.id,
-      workTitle: w.title,
-      actions: applied
-    });
+    if (applied.length) {
+      await pushRuleLog({
+        id: runId,
+        at: new Date().toISOString(),
+        workId: seed.id,
+        workTitle: seed.title,
+        actions: applied
+      });
+    }
+  } finally {
+    runningRules = false;
   }
 }
 
@@ -668,11 +708,24 @@ async function undoRuleRun(logId) {
       const r = data.reminders.find((x) => x.id === a.reminderId);
       if (r) { await reminders.remove(r.id); undone++; }
     }
-    if (a.type === 'note' && w && String(w.note || '').indexOf('\n') >= 0) {
-      const lines = String(w.note || '').split('\n');
-      lines.pop();
-      await saveWork(Object.assign({}, w, { note: lines.join('\n') }), detailsOf(w.id));
-      undone++;
+    if (a.type === 'note') {
+      const cur = await getWork(entry.workId);
+      if (cur) {
+        const lines = String(cur.note || '').split('\n');
+        /* 只删最后一行，且必须和规则写入的内容完全一致，避免误删用户后加的文字 */
+        if (a.value && lines[lines.length - 1] === a.value) {
+          lines.pop();
+          await saveWork(Object.assign({}, cur, { note: lines.join('\n') }), detailsOf(cur.id));
+          undone++;
+        }
+      }
+    }
+    if (a.type === 'status' && a.from) {
+      const cur = await getWork(entry.workId);
+      if (cur && cur.status === a.to) {
+        await saveWork(Object.assign({}, cur, { status: a.from }), detailsOf(cur.id));
+        undone++;
+      }
     }
   }
 
@@ -695,8 +748,7 @@ export const actions = {
   'ai-config': () => aiConfigModal(),
   'ai-key-del': async () => {
     await clearLLMKey();
-    const m = document.querySelector('.modal-backdrop.is-on');
-    if (m) m.remove();
+    closeModal();
     toast('已删除密钥');
     go('#/assistant/ai');
   },
@@ -759,7 +811,7 @@ export const actions = {
     const title = await promptDialog({
       title: '保存为总结',
       label: '标题',
-      value: 'AI 草稿 · ' + new Date().toISOString().slice(0, 10),
+      value: 'AI 草稿 · ' + todayISO(),
       confirmText: '保存'
     });
     if (!title) return;
@@ -861,15 +913,20 @@ export const actions = {
     const ok = await confirmDialog({ title: '删除这条规则？', confirmText: '删除', danger: true });
     if (!ok) return;
     await rules.remove(el.dataset.id);
-    const m = document.querySelector('.modal-backdrop.is-on');
-    if (m) m.remove();
+    closeModal();
     toast('已删除');
     go('#/assistant/rules');
   },
   'rule-toggle': async (el) => {
     const r = rules.get(el.dataset.id);
     if (!r) return;
-    await rules.save(Object.assign({}, r, { enabled: el.checked }));
+    const res = await rules.save(Object.assign({}, r, { enabled: el.checked }));
+    if (!res || !res.ok) {
+      /* 没存进去就把开关拨回原位，别让界面显示一个假的启用状态 */
+      el.checked = !el.checked;
+      toast((res && res.error) || '保存失败', 'error');
+      return;
+    }
     toast(el.checked ? '规则已启用' : '规则已停用');
   }
 };

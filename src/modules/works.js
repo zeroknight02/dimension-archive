@@ -7,8 +7,8 @@
 import { data, liveWorks, getWork, detailsOf, experiencesOf, workStatus, statusText, bucketOf, coverUrl, classNamesFor, deleteWork, relatedCounts, saveWork, emit, resources, saveTag, tagByName, workCreatorsOf, creatorOf, seriesOf, physical, loans, backlinksOf, copyWork, thumbUrl, episodes as epStore, episodesOf, episodeStats, sessions as sesStore, readingStats, statusHistory, savedFilters, notesOfWork, collections, creators, periodicalGroups } from '../core/repo.js';
 import { TYPES, GROUPS, FIELDS, typeDef } from '../core/schema.js';
 import { pref, ui, go } from '../core/state.js';
-import { icon, toast, openModal, confirmDialog, emptyState, chips, groupIcon } from '../core/ui.js';
-import { esc, ratingShort, initials, coverColor, progressText, todayISO } from '../core/format.js';
+import { icon, toast, openModal, confirmDialog, emptyState, chips, groupIcon, closeModal } from '../core/ui.js';
+import { esc, ratingShort, initials, coverColor, progressText, todayISO, csvCell } from '../core/format.js';
 import { achievementsSection, playthroughsSection, shotsSection } from './gamedata.js';
 import { tracksSection } from './tracks.js';
 
@@ -297,7 +297,10 @@ export function worksView() {
   const saved = savedFilters.list();
   if (saved.length) {
     html += '<div class="chips" style="margin-bottom:12px">' + saved.map((f2) =>
-      '<button class="chip" data-action="apply-filter" data-id="' + f2.id + '">☆ ' + esc(f2.name) + '</button>').join('') + '</div>';
+      '<span class="row-flex" style="gap:2px">' +
+      '<button class="chip" data-action="apply-filter" data-id="' + f2.id + '">☆ ' + esc(f2.name) + '</button>' +
+      '<button class="icon-btn is-mini" data-action="del-filter" data-id="' + f2.id + '" aria-label="删除筛选方案">' +
+      icon('close', 12) + '</button></span>').join('') + '</div>';
   }
 
   html += '<div class="toolbar">' +
@@ -496,12 +499,12 @@ function workDetailHTML(w) {
   }
 
   /* 人物 */
-  const creators = workCreatorsOf(w.id);
+  /* 只保留仍然存在的人物：人物被删后关联会解除，但旧数据可能还留着悬空项 */
+  const linkedCreators = workCreatorsOf(w.id).filter((x) => creatorOf(x.creatorId));
   html += '<section class="section"><div class="section-head"><h2 class="section-title">人物</h2>' +
     '<button class="btn btn-ghost btn-xs" data-action="work-add-creator" data-id="' + w.id + '">＋ 关联</button></div>' +
-    (creators.length ? '<div class="chips">' + creators.map((x) => {
+    (linkedCreators.length ? '<div class="chips">' + linkedCreators.map((x) => {
       const c = creatorOf(x.creatorId);
-      if (!c) return '';
       return '<a class="chip" href="#/creator/' + c.id + '">' + esc(c.name) + ' · ' + esc(x.role) + '</a>';
     }).join('') + '</div>'
       : '<p class="muted" style="font-size:12.5px">还没有关联人物。作者、导演、声优都可以单独建档。</p>') +
@@ -785,7 +788,8 @@ export const actions = {
       const minutes = Number(val('ss-min')) || 0;
       const note = val('ss-note');
       if (!date || (!pages && !minutes)) { toast('至少填页数或时长'); return; }
-      await sesStore.save({ id: '', workId, date, pages, minutes, note });
+      const res = await sesStore.save({ id: '', workId, date, pages, minutes, note });
+      if (!res || !res.ok) { toast((res && res.error) || '保存失败', 'error'); return; }
       toast('已记录');
       go('#/work/' + workId);
     });
@@ -794,7 +798,8 @@ export const actions = {
   'ep-toggle': async (el) => {
     const cur = epStore.get(el.dataset.id);
     if (!cur) return;
-    await epStore.save(Object.assign({}, cur, { watched: !cur.watched, date: !cur.watched ? todayISO() : '' }));
+    const res = await epStore.save(Object.assign({}, cur, { watched: !cur.watched, date: !cur.watched ? todayISO() : '' }));
+    if (!res || !res.ok) { toast((res && res.error) || '保存失败', 'error'); return; }
     go('#/work/' + cur.workId);
   },
   'ep-add-season': (el) => {
@@ -804,10 +809,13 @@ export const actions = {
     if (n <= 0) { toast('集数要大于 0'); return; }
     (async () => {
       const existing = episodesOf(workId).filter((e) => (e.season || 1) === season);
+      let failed = 0;
       for (let i = 1; i <= n; i++) {
         if (existing.some((e) => e.no === i)) continue;
-        await epStore.save({ id: '', workId, season, no: i, watched: false, date: '', rating: 0, note: '' });
+        const r = await epStore.save({ id: '', workId, season, no: i, watched: false, date: '', rating: 0, note: '' });
+        if (!r || !r.ok) failed += 1;
       }
+      if (failed) { toast('有 ' + failed + ' 集没保存成功，请重试', 'error'); return; }
       toast('已添加 ' + season + ' 季 ' + n + ' 集');
       go('#/work/' + workId);
     })();
@@ -897,7 +905,8 @@ export const actions = {
     }));
     if (!name) return;
     const f = filterState();
-    await savedFilters.save({ id: '', name, query: f, pinned: false });
+    /* 把搜索词也存进方案，否则应用方案后会丢掉关键词 */
+    await savedFilters.save({ id: '', name, query: Object.assign({}, f, { q: ui.worksQ || '' }), pinned: false });
     toast('已保存');
     go('#/works');
   },
@@ -910,7 +919,10 @@ export const actions = {
     go('#/works');
   },
   'del-filter': async (el) => {
+    const ok = await confirmDialog({ title: '删除这个筛选方案？', confirmText: '删除', danger: true });
+    if (!ok) return;
     await savedFilters.hardRemove(el.dataset.id);
+    toast('已删除');
     go('#/works');
   },
   'works-select': () => {
@@ -923,8 +935,7 @@ export const actions = {
   'copy-work': async (el) => {
     const res = await copyWork(el.dataset.id);
     if (!res.ok) { toast(res.error || '复制失败', 'error'); return; }
-    const m = document.querySelector('.modal-backdrop.is-on');
-    if (m) m.remove();
+    closeModal();
     toast('已复制，体验记录不随之复制');
     go('#/work/' + res.work.id);
   },
@@ -948,8 +959,9 @@ export const actions = {
         let tag = tagByName(name);
         if (!tag) {
           const r = await saveTag({ name, usageCount: 0 });
-          tag = r.row;
+          tag = r.ok ? r.row : null;
         }
+        if (!tag) continue;
         for (const id of ids) {
           const w = getWork(id);
           if (!w) continue;
@@ -1014,12 +1026,9 @@ export const actions = {
       rows.push([w.title, typeDef(w.type).label, w.creator || '', w.year || '',
         statusText(w), w.rating || '', classNamesFor(w).join(' '), (w.createdAt || '').slice(0, 10)]);
     });
-    const csv = rows.map((r) => r.map((c) => {
-      const t = String(c == null ? '' : c);
-      return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
-    }).join(',')).join('\r\n');
+    const csv = rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
     import('../core/backup.js').then((b) => {
-      b.downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }), 'works-' + new Date().toISOString().slice(0, 10) + '.csv');
+      b.downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }), 'works-' + todayISO() + '.csv');
       toast('已导出 ' + (rows.length - 1) + ' 部作品');
     });
   }

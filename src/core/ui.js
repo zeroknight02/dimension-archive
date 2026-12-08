@@ -86,14 +86,17 @@ export function toast(msg, kind) {
 
 /* ---------------- 弹窗 ---------------- */
 
-let activeModal = null;
+/* 弹窗栈：只让最上层的弹窗响应 Esc，关闭后焦点归还给触发它的元素 */
+const modalStack = [];
 
 export function openModal(opts) {
   return new Promise((resolve) => {
     const root = document.getElementById('modal-root');
     const wrap = document.createElement('div');
     wrap.className = 'modal-backdrop' + (opts.cls ? ' ' + opts.cls : '');
-    const actions = (opts.actions || [{ label: '关闭', value: null, variant: 'ghost' }]).map((a, i) =>
+    /* 默认一个「关闭」按钮时也要能取到它的定义，否则点下去 opts.actions 是 undefined */
+    const actionList = opts.actions || [{ label: '关闭', value: null, variant: 'ghost' }];
+    const actions = actionList.map((a, i) =>
       '<button class="btn ' + (a.variant === 'primary' ? 'btn-primary' : a.variant === 'danger' ? 'btn-danger' : 'btn-ghost') +
       '" data-mi="' + i + '">' + esc(a.label) + '</button>').join('');
 
@@ -104,32 +107,65 @@ export function openModal(opts) {
       (actions ? '<div class="modal-actions">' + actions + '</div>' : '') +
       '</div>';
 
+    /* 焦点管理：记住打开前的焦点，关闭后还原，避免键盘用户丢失位置 */
+    const opener = document.activeElement;
     function close(v) {
       wrap.classList.remove('is-on');
       setTimeout(() => wrap.remove(), 180);
-      if (activeModal === wrap) activeModal = null;
+      const si = modalStack.findIndex((x) => x.wrap === wrap);
+      if (si >= 0) modalStack.splice(si, 1);
       document.removeEventListener('keydown', onKey);
+      if (opener && typeof opener.focus === 'function' && document.contains(opener)) {
+        try { opener.focus({ preventScroll: true }); } catch (e) { /* 元素已移除就算了 */ }
+      }
       resolve(v);
     }
     function onKey(e) {
-      if (e.key === 'Escape') close(null);
+      if (e.key !== 'Escape') return;
+      const top = modalStack[modalStack.length - 1];
+      if (top && top.wrap !== wrap) return;
+      close(null);
     }
 
     wrap.addEventListener('click', (e) => {
       if (e.target === wrap) { close(null); return; }
       const btn = e.target.closest('[data-mi]');
       if (btn) {
-        const a = opts.actions[Number(btn.dataset.mi)];
+        const a = actionList[Number(btn.dataset.mi)];
         if (a && a.onClick) { a.onClick(close, wrap); return; }
         close(a ? a.value : null);
       }
     });
     document.addEventListener('keydown', onKey);
+    /* 清掉已经被直接移除（历史写法）的弹窗，避免栈里残留 */
+    while (modalStack.length && !modalStack[modalStack.length - 1].wrap.isConnected) modalStack.pop();
     root.appendChild(wrap);
-    activeModal = wrap;
-    requestAnimationFrame(() => wrap.classList.add('is-on'));
+    modalStack.push({ wrap, close });
+    requestAnimationFrame(() => {
+      wrap.classList.add('is-on');
+      /* 焦点落到弹窗内第一个可操作元素；没有就落在弹窗本身 */
+      const first = wrap.querySelector('input, select, textarea, button');
+      if (first) { try { first.focus({ preventScroll: true }); } catch (e) {} }
+      else {
+        const box = wrap.querySelector('.modal');
+        if (box) { box.setAttribute('tabindex', '-1'); try { box.focus({ preventScroll: true }); } catch (e) {} }
+      }
+    });
     if (opts.onMount) opts.onMount(wrap, close);
   });
+}
+
+/* 关闭最上层的弹窗（按保存按钮后程序化关闭时用） */
+export function closeModal(value) {
+  while (modalStack.length && !modalStack[modalStack.length - 1].wrap.isConnected) modalStack.pop();
+  const top = modalStack[modalStack.length - 1];
+  if (top) top.close(value === undefined ? null : value);
+}
+
+/* 是否有弹窗开着：全局快捷键据此让路 */
+export function hasModal() {
+  while (modalStack.length && !modalStack[modalStack.length - 1].wrap.isConnected) modalStack.pop();
+  return modalStack.length > 0;
 }
 
 export function confirmDialog(opts) {

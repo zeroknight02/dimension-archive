@@ -6,7 +6,7 @@
 
 import { tracks, tracksOf, trackStats } from '../core/repo.js';
 import { go } from '../core/state.js';
-import { toast, openModal, confirmDialog } from '../core/ui.js';
+import { toast, openModal, confirmDialog, closeModal } from '../core/ui.js';
 import { esc } from '../core/format.js';
 
 export function mmss(sec) {
@@ -168,8 +168,7 @@ export const actions = {
     const ok = await confirmDialog({ title: '删除这首曲目？', confirmText: '删除', danger: true });
     if (!ok) return;
     await tracks.hardRemove(t.id);
-    const m = document.querySelector('.modal-backdrop.is-on');
-    if (m) m.remove();
+    closeModal();
     toast('已删除');
     go('#/work/' + t.workId);
   }

@@ -7,7 +7,7 @@
 import { data, excerpts, liveWorks, getWork } from '../core/repo.js';
 import { EXCERPT_TYPES, typeDef } from '../core/schema.js';
 import { ui, go } from '../core/state.js';
-import { icon, toast, openModal, confirmDialog, emptyState } from '../core/ui.js';
+import { icon, toast, openModal, confirmDialog, emptyState, closeModal } from '../core/ui.js';
 import { esc, todayISO, truncate } from '../core/format.js';
 import { knowledgeTabs } from './reviews.js';
 
@@ -167,6 +167,11 @@ export function openExcerptEditor(id, presetWorkId) {
     if (!String(d.content || '').trim()) { toast('摘抄内容不能为空'); return; }
     const res = await excerpts.save(d);
     if (!res.ok) { toast(res.error || '保存失败', 'error'); return; }
+    /* 规则中心支持「新增摘抄后」触发；没有关联作品时只保存摘抄 */
+    if (d.workId) {
+      const { runRules } = await import('./assistant.js');
+      runRules({ work: getWork(d.workId), trigger: 'excerpt_added' }).catch(() => {});
+    }
     toast('已保存');
     go('#/knowledge/excerpts');
   });
@@ -177,7 +182,8 @@ export const actions = {
   'ex-star': async (el) => {
     const e = excerpts.get(el.dataset.id);
     if (!e) return;
-    await excerpts.save(Object.assign({}, e, { fav: !e.fav }));
+    const res = await excerpts.save(Object.assign({}, e, { fav: !e.fav }));
+    if (!res || !res.ok) { toast((res && res.error) || '保存失败', 'error'); return; }
     go('#/knowledge/excerpts');
   },
   'new-excerpt': (el) => openExcerptEditor(null, el && el.dataset.value ? el.dataset.value : ''),
@@ -186,8 +192,7 @@ export const actions = {
     const ok = await confirmDialog({ title: '删除这条摘抄？', confirmText: '删除', danger: true });
     if (!ok) return;
     await excerpts.remove(el.dataset.id);
-    const modal = document.querySelector('.modal-backdrop.is-on');
-    if (modal) modal.remove();
+    closeModal();
     toast('已删除');
     go('#/knowledge/excerpts');
   }

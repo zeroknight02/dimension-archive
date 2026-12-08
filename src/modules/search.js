@@ -4,12 +4,13 @@
    结果按类型分组并显示命中数量；完全本地，不联网。
    ========================================================== */
 
-import { data, searchKeys, getWork, coverUrl, buildSearchIndex } from '../core/repo.js';
+import { data, liveWorks, searchKeys, getWork, coverUrl, buildSearchIndex } from '../core/repo.js';
 import { TYPES } from '../core/schema.js';
 import { typeDef } from '../core/schema.js';
 import { ui, go } from '../core/state.js';
 import { icon, emptyState } from '../core/ui.js';
 import { esc, initials, coverColor, truncate } from '../core/format.js';
+import { isUnlocked } from '../core/crypto.js';
 
 export function searchView() {
   /* 数据可能在启动后变化（新增作品、载入示例），进搜索页时重建索引 */
@@ -48,6 +49,9 @@ function searchBodyHTML() {
     if (groups[kind]) groups[kind].push(id);
   });
 
+  /* 账号库上锁时，搜索结果里不能出现平台与用户名 */
+  if (!isUnlocked()) groups.account = [];
+
   /* 体验记录与资源按关联作品命中 */
   const hitWorks = new Set(groups.work);
   const expIds = data.experiences.filter((e) => !e.deletedAt && hitWorks.has(e.workId)).map((e) => e.id);
@@ -73,10 +77,12 @@ function searchBodyHTML() {
     return emptyState('·', '没有找到「' + truncate(q, 16) + '」', '试试更短的关键词，或者检查有没有打错字。');
   }
 
-  const years = [...new Set(data.works.map((w) => w.year).filter(Boolean))].sort().reverse().slice(0, 30);
+  /* 筛选选项只列档案馆里还在的作品：回收站里的年份/类型不该出现在这里 */
+  const alive = liveWorks();
+  const years = [...new Set(alive.map((w) => w.year).filter(Boolean))].sort().reverse().slice(0, 30);
   let html = '<div class="row-flex" style="gap:8px;margin-bottom:14px">' +
     '<select class="select" data-change="sf-type" style="flex:1;min-height:34px"><option value="all">全部类型</option>' +
-    TYPES.filter((t) => data.works.some((w) => w.type === t.id)).map((t) =>
+    TYPES.filter((t) => alive.some((w) => w.type === t.id)).map((t) =>
       '<option value="' + t.id + '"' + (f.type === t.id ? ' selected' : '') + '>' + esc(t.label) + '</option>').join('') + '</select>' +
     '<select class="select" data-change="sf-year" style="flex:1;min-height:34px"><option value="all">全部年份</option>' +
     years.map((y) => '<option value="' + esc(y) + '"' + (String(f.year) === String(y) ? ' selected' : '') + '>' + esc(y) + '</option>').join('') + '</select>' +

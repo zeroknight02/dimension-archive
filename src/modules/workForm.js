@@ -8,7 +8,7 @@
 import { data, getWork, detailsOf, saveWork, liveWorks, saveCoverPair, imageUrl } from '../core/repo.js';
 import { TYPES, TYPE_MAP, GROUPS, FIELDS, FIELD_GROUPS, typeDef, statusOptions } from '../core/schema.js';
 import { ui, go } from '../core/state.js';
-import { icon, toast, openModal, groupIcon } from '../core/ui.js';
+import { icon, toast, openModal, groupIcon, emptyState, closeModal } from '../core/ui.js';
 import { esc, initials, coverColor } from '../core/format.js';
 
 let draft = null;
@@ -47,12 +47,14 @@ export function startNew(typeId, silent, preset) {
     });
   }
   ui.editing = draft;
+  ui.dirty = false;
   if (!silent) go('#/new');
 }
 
 export function startEdit(id, silent) {
   const w = getWork(id);
   if (!w) { toast('作品不存在', 'error'); return; }
+  ui.dirty = false;
   draft = {
     id: w.id,
     type: w.type,
@@ -161,6 +163,14 @@ export function workFormView() {
     startNew('book', true);
     appliedRoute = '';
   }
+  /* 编辑路由指向已删除/不存在的作品时，startEdit 只弹提示不建草稿；
+     这里必须兜住，否则 draft 为 null 会在下面炸出整页空白 */
+  if (!draft) {
+    return '<div class="page">' +
+      emptyState('·', '作品不存在', '可能已被删除，或链接已失效。',
+        '<button class="btn btn-primary btn-sm" data-action="go" data-to="#/works">回档案馆</button>') +
+      '</div>';
+  }
   const isNew = !draft.id;
   const def = typeDef(draft.type);
   const d = draft.fields || {};
@@ -243,7 +253,9 @@ export function workFormView() {
     const keys = typeFields.filter((k) => FIELDS[k] && FIELDS[k].g === g && core.indexOf(k) < 0);
     if (!keys.length) return;
     const filled = keys.filter((k) => d[k] !== undefined && String(d[k]).trim() !== '').length;
-    html += '<details class="section fold" ' + (gi === 0 || filled ? 'open' : '') + '>' +
+    /* 游戏类的实体收藏信息（实体版本/卡面编号/目标价…）默认展开，别让用户翻找 */
+    const openNow = gi === 0 || (def.group === 'game' && g === 'mine') || filled > 0;
+    html += '<details class="section fold" ' + (openNow ? 'open' : '') + '>' +
       '<summary class="section-head"><h2 class="section-title">' + esc(FIELD_GROUPS[g]) + '信息</h2>' +
       '<span class="section-note">' + (filled ? filled + ' / ' : '') + keys.length + ' 项</span></summary>' +
       '<div class="field-grid">' + keys.map((k) => fieldInput(k, FIELDS[k], d[k] === undefined ? '' : d[k])).join('') + '</div>' +
@@ -454,6 +466,7 @@ export async function saveCurrent() {
     const savedId = res.work.id;
     draft = null;
     ui.editing = null;
+    ui.dirty = false;
     toast(isNew ? '已入册' : '已保存');
     if (isNew) {
       /* 新作品进收藏册时播放入册演出 */
@@ -506,13 +519,14 @@ export const actions = {
     const opts = statusOptions(def.statusSet);
     if (!opts.some((o) => o.value === draft.status)) draft.status = opts[0] ? opts[0].value : 'wish';
     appliedRoute = (ui.route.name === 'new' && ui.route.id) ? ui.route.id : '';
-    const modal = document.querySelector('.modal-backdrop.is-on');
-    if (modal) modal.remove();
+    closeModal();
     renderForm();
   },
   'clear-cover': () => {
     if (!draft) return;
+    /* 缩略图必须一起清：只清 cover 会让列表继续显示旧图，详情却是空白 */
     draft.cover = '';
+    draft.thumb = '';
     renderForm();
   },
   'cancel-edit': () => {
@@ -521,8 +535,7 @@ export const actions = {
     go('#/works');
   },
   'open-dup': (el) => {
-    const modal = document.querySelector('.modal-backdrop.is-on');
-    if (modal) modal.remove();
+    closeModal();
     go('#/work/' + el.dataset.id);
   }
 };

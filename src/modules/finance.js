@@ -9,8 +9,8 @@ import { data, expenses, subscriptions, liveWorks, getWork } from '../core/repo.
 import { EXPENSE_CATEGORIES, SUB_CYCLES, PAY_METHODS } from '../core/schema.js';
 import { ui, go } from '../core/state.js';
 import { setting, saveSetting } from '../core/repo.js';
-import { icon, toast, openModal, confirmDialog, emptyState } from '../core/ui.js';
-import { esc, money, todayISO } from '../core/format.js';
+import { icon, toast, openModal, confirmDialog, emptyState, promptDialog, closeModal } from '../core/ui.js';
+import { esc, money, todayISO, csvCell } from '../core/format.js';
 
 function moneyList(map) {
   const keys = Object.keys(map).filter((k) => map[k]);
@@ -77,7 +77,9 @@ function expensesPanel() {
   all.forEach((e) => { const c = e.currency || 'CNY'; totalAll[c] = (totalAll[c] || 0) + (Number(e.amount) || 0); });
 
   const budget = Number(setting('budgetYear', 0)) || 0;
-  const yearSpend = all.filter((e) => String(e.date || '').slice(0, 4) === String(new Date().getFullYear()))
+  /* 预算以人民币计；其它币种没有汇率数据，不能直接相加 */
+  const yearSpend = all.filter((e) => (e.currency || 'CNY') === 'CNY' &&
+    String(e.date || '').slice(0, 4) === String(new Date().getFullYear()))
     .reduce((a, e) => a + (Number(e.amount) || 0), 0);
   let budgetHTML = '';
   if (budget) {
@@ -179,7 +181,7 @@ export function openExpense(id) {
     }
   }).then(async (v) => {
     if (v !== 'save') return;
-    if (!d.amount) { toast('金额不能为 0'); return; }
+    if (!(Number(d.amount) > 0)) { toast('金额要大于 0'); return; }
     const res = await expenses.save(d);
     if (!res.ok) { toast(res.error || '保存失败', 'error'); return; }
     toast('已记录');
@@ -202,13 +204,20 @@ function subsPanel() {
       '<button class="btn btn-primary btn-sm" data-action="sub-new">＋ 添加订阅</button>');
   }
 
-  const monthly = all.filter((s) => s.active !== false).reduce((a, s) => a + monthlyCost(s), 0);
+  const activeSubs = all.filter((s) => s.active !== false && !s.cancelDate);
+  const monthlyByCur = {};
+  activeSubs.forEach((s) => {
+    const c = s.currency || 'CNY';
+    monthlyByCur[c] = (monthlyByCur[c] || 0) + monthlyCost(s);
+  });
+  const yearlyByCur = {};
+  Object.keys(monthlyByCur).forEach((c) => { yearlyByCur[c] = monthlyByCur[c] * 12; });
   const expiring = all.filter((s) => { const d = daysTo(s.endDate); return d != null && d <= 14 && d >= 0; });
 
   let html = '<div class="stat-grid" style="margin-bottom:16px">' +
     '<div class="stat"><b>' + all.length + '</b><span>订阅数</span></div>' +
-    '<div class="stat"><b>' + money(monthly) + '</b><span>月均支出</span></div>' +
-    '<div class="stat"><b>' + money(monthly * 12) + '</b><span>年化估算</span></div>' +
+    '<div class="stat"><b>' + moneyList(monthlyByCur) + '</b><span>月均支出</span></div>' +
+    '<div class="stat"><b>' + moneyList(yearlyByCur) + '</b><span>年化估算</span></div>' +
     '<div class="stat"><b>' + expiring.length + '</b><span>两周内到期</span></div>' +
     '</div>';
 
@@ -314,9 +323,16 @@ export function openSub(id) {
 export const actions = {
   'budget-set': async () => {
     const cur = Number(setting('budgetYear', 0)) || 0;
-    const v = window.prompt('本年度文化消费预算（元，填 0 关闭）', String(cur));
+    const v = await promptDialog({
+      title: '年度文化消费预算',
+      desc: '只统计人民币记录；填 0 表示关闭预算提示。',
+      label: '预算金额（元）',
+      type: 'number',
+      value: String(cur),
+      placeholder: '1200'
+    });
     if (v === null) return;
-    await saveSetting('budgetYear', Number(v) || 0);
+    await saveSetting('budgetYear', Math.max(0, Number(v) || 0));
     toast('已保存');
     go('#/finance/expenses');
   },
@@ -327,8 +343,7 @@ export const actions = {
     const ok = await confirmDialog({ title: '删除这笔消费？', confirmText: '删除', danger: true });
     if (!ok) return;
     await expenses.remove(el.dataset.id);
-    const m = document.querySelector('.modal-backdrop.is-on');
-    if (m) m.remove();
+    closeModal();
     toast('已删除');
     go('#/finance/expenses');
   },
@@ -338,10 +353,7 @@ export const actions = {
     subscriptions.list().forEach((x) => rows.push([x.platform || '', x.plan || '', x.amount || '', x.cycle || '',
       x.startDate || '', x.endDate || '', x.autoRenew ? '是' : '否', x.payMethod || '', x.benefits || '',
       x.cancelDate || '', x.note || '']));
-    const csv = rows.map((r) => r.map((c) => {
-      const t = String(c == null ? '' : c);
-      return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
-    }).join(',')).join('\r\n');
+    const csv = rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
     import('../core/backup.js').then((b) => {
       b.downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }), 'subscriptions-' + todayISO() + '.csv');
       toast('已导出 ' + (rows.length - 1) + ' 条');
@@ -353,8 +365,7 @@ export const actions = {
     const ok = await confirmDialog({ title: '删除这条订阅？', confirmText: '删除', danger: true });
     if (!ok) return;
     await subscriptions.remove(el.dataset.id);
-    const m = document.querySelector('.modal-backdrop.is-on');
-    if (m) m.remove();
+    closeModal();
     toast('已删除');
     go('#/finance/subs');
   }

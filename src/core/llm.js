@@ -24,9 +24,22 @@ export function llmConfig() {
   };
 }
 
+/* 接口地址只接受 https（本机调试放行 http），否则密钥会以明文在网络上传输 */
+function safeBase(url) {
+  const u = String(url || '').trim();
+  if (!u) return '';
+  if (/^https:\/\//i.test(u)) return u;
+  if (/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?/i.test(u)) return u;
+  return null;
+}
+
 export async function saveLLMConfig(patch) {
   if (typeof patch.enabled === 'boolean') await saveSetting('llmEnabled', patch.enabled);
-  if (typeof patch.baseUrl === 'string') await saveSetting('llmBaseUrl', patch.baseUrl.trim());
+  if (typeof patch.baseUrl === 'string') {
+    const checked = safeBase(patch.baseUrl);
+    if (checked === null) return { ok: false, error: '接口地址必须是 https://（本机地址除外）' };
+    await saveSetting('llmBaseUrl', checked);
+  }
   if (typeof patch.model === 'string') await saveSetting('llmModel', patch.model.trim());
   if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) {
     const cipher = await vault.encryptSecret(patch.apiKey.trim());

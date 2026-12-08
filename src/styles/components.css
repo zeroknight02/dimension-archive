@@ -31,7 +31,7 @@
 .btn-sm { min-height: 32px; padding: 0 11px; font-size: 12.5px; border-radius: 10px; }
 .btn-xs { min-height: 26px; padding: 0 8px; font-size: 11.5px; border-radius: 8px; }
 .btn-block { width: 100%; }
-.btn[disabled], .btn.is-disabled { opacity: .42; pointer-events: none; }
+.btn[disabled] { opacity: .42; pointer-events: none; }
 
 .icon-btn {
   display: grid;
@@ -85,7 +85,6 @@ html[data-theme="light"] .input, html[data-theme="light"] .textarea, html[data-t
 }
 .input::placeholder, .textarea::placeholder { color: var(--text-3); opacity: .8; }
 .row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-@media (min-width: 768px) { .row3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; } }
 
 .switch {
   display: inline-flex;
@@ -116,9 +115,6 @@ html[data-theme="light"] .input, html[data-theme="light"] .textarea, html[data-t
   border: 1px solid var(--line);
   padding: 15px;
 }
-.card-flat { background: transparent; border: 1px solid var(--line); }
-.card-link { display: block; transition: transform .16s, border-color .16s; }
-.card-link:hover { border-color: var(--accent-line); transform: translateY(-1px); }
 
 .stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 @media (min-width: 768px) { .stat-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
@@ -168,10 +164,11 @@ html[data-theme="light"] .input, html[data-theme="light"] .textarea, html[data-t
 .tagpill {
   display: inline-block;
   font-size: 10.5px;
-  color: var(--text-3);
+  /* 小字用 text-3 只有 3.6 的对比度，标签本身是要读的，提到 text-2 */
+  color: var(--text-2);
   padding: 1px 5px;
   border-radius: 5px;
-  background: rgba(143, 133, 172, .12);
+  background: rgba(143, 133, 172, .14);
 }
 
 /* ---------------- 分段 / 筛选 ---------------- */
@@ -248,14 +245,6 @@ html[data-theme="light"] .searchbar { background: #fff; }
   inset: 0;
   background: linear-gradient(200deg, rgba(255, 255, 255, .18), transparent 42%, rgba(0, 0, 0, .22));
   pointer-events: none;
-}
-.cover.is-letter { display: grid; place-items: center; }
-.cover.is-letter b {
-  font-family: var(--serif);
-  font-size: 30px;
-  color: rgba(255, 255, 255, .92);
-  letter-spacing: .04em;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, .28);
 }
 
 /* ---------------- 列表行 ---------------- */
@@ -453,7 +442,6 @@ html[data-theme="light"] .searchbar { background: #fff; }
   }
 }
 
-.fade-in { animation: fadeIn .28s ease both; }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
 /* ---------------- 下拉选项管理 ---------------- */
@@ -490,3 +478,17 @@ html[data-theme="dark"] .sel-opt-btn:hover { color: var(--violet); }
 .opt-built { flex: 0 0 auto; font-size: 10px; color: var(--text-3); letter-spacing: .08em; padding: 0 6px; }
 .opt-add-row { display: flex; gap: 6px; margin-top: 10px; }
 .opt-add-row .input { flex: 1; min-height: 40px; }
+
+/* ---------------- 触屏点击区 ----------------
+   桌面上次级按钮做小是好事（信息密度），但手机上 26px 太难点。
+   只对粗指针设备放大，不改变桌面排版。 */
+@media (pointer: coarse) {
+  .btn-xs { min-height: 38px; padding: 0 12px; font-size: 12px; }
+  .btn-sm { min-height: 40px; }
+  .icon-btn.sm { width: 36px; height: 36px; }
+  .icon-btn.is-mini { width: 36px; height: 36px; }
+  /* 筛选 chip、设置里的分段选项、下拉框旁的「＋」 */
+  .chip { min-height: 36px; }
+  .set-opt { min-height: 36px; }
+  .sel-opt-btn { width: 36px; height: 36px; }
+}

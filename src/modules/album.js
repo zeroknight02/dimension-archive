@@ -911,6 +911,9 @@ export function openSpinePicker() {
             const map = Object.assign({}, setting('spineArt', {}) || {});
             map[input.dataset.spine] = id;
             await saveSetting('spineArt', map);
+            const row = input.closest('.sa-row');
+            const prev = row && row.querySelector('.sa-prev');
+            if (prev) prev.innerHTML = '<img src="' + esc(imageUrl(id)) + '" alt="">';
             emit();
           } catch (e) {
             toast(e.message || '图片读取失败', 'error');

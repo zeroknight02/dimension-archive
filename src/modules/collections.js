@@ -7,7 +7,7 @@
 import { data, collections, liveWorks, getWork, coverUrl, saveExperience, saveTag, tagByName, topics } from '../core/repo.js';
 import { COLLECTION_LISTS, TYPES, typeDef } from '../core/schema.js';
 import { ui, go } from '../core/state.js';
-import { icon, toast, openModal, confirmDialog, emptyState } from '../core/ui.js';
+import { icon, toast, openModal, confirmDialog, emptyState, closeModal } from '../core/ui.js';
 import { esc, todayISO, initials, coverColor } from '../core/format.js';
 
 const PRIORITY = [['high', '高'], ['mid', '中'], ['low', '低']];
@@ -144,8 +144,7 @@ export const actions = {
     const ok = await confirmDialog({ title: '从清单移除？', desc: '作品档案与体验记录不受影响。', confirmText: '移除', danger: true });
     if (!ok) return;
     await collections.remove(el.dataset.id);
-    const modal = document.querySelector('.modal-backdrop.is-on');
-    if (modal) modal.remove();
+    closeModal();
     toast('已移除');
     go('#/collections');
   },

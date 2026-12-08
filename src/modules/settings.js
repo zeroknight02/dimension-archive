@@ -4,10 +4,10 @@
    备份与恢复全部由用户主动发起，保存到用户选择的位置。
    ========================================================== */
 
-import { data, liveWorks, deletedWorks, restoreWork, loadAll, setting, emit } from '../core/repo.js';
+import { data, liveWorks, deletedWorks, restoreWork, purgeWork, loadAll, setting, emit } from '../core/repo.js';
 import * as db from '../core/db.js';
 
-import { APP_VERSION, FORMAT_VERSION, SCHEMA_VERSION, RATING_SCALES } from '../core/schema.js';
+import { APP_VERSION, FORMAT_VERSION, SCHEMA_VERSION, TYPE_MAP } from '../core/schema.js';
 import { pref, ui, go } from '../core/state.js';
 import { icon, toast, openModal, confirmDialog, emptyState, promptDialog, seg } from '../core/ui.js';
 import { esc, fmtSize, relDate } from '../core/format.js';
@@ -45,8 +45,6 @@ export function settingsView() {
   html += '<section class="section"><div class="section-head"><h2 class="section-title">外观</h2></div>' +
     '<div class="card">' +
     seg('theme', '主题', [['dark', '深空星云', pref('theme') === 'dark'], ['light', '浅色星云', pref('theme') === 'light']]) +
-    seg('ratingScale', '评分显示', RATING_SCALES.map((r) => [r.value, r.label, pref('ratingScale') === r.value])) +
-    seg('density', '界面密度', [['normal', '标准', pref('density') !== 'compact'], ['compact', '紧凑', pref('density') === 'compact']]) +
     '</div></section>';
 
   /* 存储 */
@@ -145,12 +143,18 @@ export async function paintStorage() {
 
 /* ---------------- 导出 ---------------- */
 
-function exportOptions(mode) {
+async function exportOptions(mode) {
+  /* 让用户知道这次要导出多大：图片附件往往是体积的主要部分 */
+  let sizeNote = '';
+  try {
+    const st = await attachmentStats();
+    if (st && st.total) sizeNote = ' 当前有 ' + st.total + ' 个附件，共 ' + humanSize(st.size) + '。';
+  } catch (e) { /* 统计失败不影响导出 */ }
   return new Promise((resolve) => {
     const modules = Object.keys(MODULE_LABELS).filter((m) => m !== 'settings');
     openModal({
       title: '导出备份',
-      desc: '选择要导出的模块。全选即完整备份。',
+      desc: '选择要导出的模块。全选即完整备份。' + sizeNote,
       wide: true,
       body: '<div class="pick-list">' +
         '<label class="pick-row"><input type="checkbox" id="ex-all" checked><span>全部模块</span></label>' +
@@ -290,8 +294,10 @@ async function showImportPreview(payload, attachmentFiles) {
       if (!ok) return;
     }
     toast('正在导入…');
-    const report = await applyImport(payload, v);
+    /* JSON 备份不含附件：这种情况下不要清掉现有图片 */
+    const report = await applyImport(payload, v, { keepAttachments: !attachmentFiles.length });
     const n = await writeAttachments(attachmentFiles);
+    await loadImages();
     const verify = await verifyAfterImport();
     pref('backupAt', Date.now());
     openModal({
@@ -316,15 +322,21 @@ export function trashView() {
   const list = deletedWorks();
   let html = '<header class="page-head">' +
     '<div class="head-left"><button class="icon-btn" data-action="go" data-to="#/more" aria-label="返回工具">' + icon('back', 20) + '</button>' +
-    '<div><p class="eyebrow">回收站 · ' + list.length + ' 部</p><h1 class="page-title">已删除作品</h1></div></div></header>';
+    '<div><p class="eyebrow">回收站 · ' + list.length + ' 部</p><h1 class="page-title">已删除作品</h1></div></div>' +
+    (list.length ? '<div class="head-actions"><button class="btn btn-ghost btn-sm" data-action="trash-empty">清空回收站</button></div>' : '') +
+    '</header>';
 
-  if (!list.length) return html + emptyState('·', '回收站是空的', '删除的作品会先放在这里，随时可以恢复。');
+  if (!list.length) return html + emptyState('·', '回收站是空的', '删除的作品会先放在这里，随时可以恢复；也可以在这里彻底删除。');
 
-  return html + '<div class="rows">' + list.map((w) =>
-    '<div class="rowitem is-static">' +
-    '<span class="rowitem-main"><b>' + esc(w.title) + '</b><i>' + esc((w.deletedAt || '').slice(0, 19).replace('T', ' ')) + ' 删除</i></span>' +
-    '<span class="rowitem-side"><button class="btn btn-ghost btn-xs" data-action="restore-work" data-id="' + w.id + '">恢复</button></span>' +
-    '</div>').join('') + '</div>';
+  return html + '<p class="muted" style="font-size:12px;margin:-4px 0 14px">「恢复」把作品放回档案馆；「永久删除」会连同它的体验、总结、摘抄、图片一起抹掉，无法撤销。</p>' +
+    '<div class="rows">' + list.map((w) =>
+      '<div class="rowitem is-static">' +
+      '<span class="rowitem-main"><b>' + esc(w.title) + '</b><i>' + esc((w.deletedAt || '').slice(0, 19).replace('T', ' ')) + ' 删除</i></span>' +
+      '<span class="rowitem-side" style="display:flex;gap:6px">' +
+      '<button class="btn btn-ghost btn-xs" data-action="restore-work" data-id="' + w.id + '">恢复</button>' +
+      '<button class="btn btn-ghost btn-xs" data-action="purge-work" data-id="' + w.id + '">永久删除</button>' +
+      '</span>' +
+      '</div>').join('') + '</div>';
 }
 
 /* ---------------- 动作 ---------------- */
@@ -343,9 +355,10 @@ export const actions = {
     });
     if (!ok) return;
     ui.suspendRender = true;
-    const res = await seedDemo();
-    ui.suspendRender = false;
-    if (!res.ok) { toast(res.error || '载入失败', 'error'); return; }
+    ui.suspendRules = true;
+    let res;
+    try { res = await seedDemo(); } finally { ui.suspendRender = false; ui.suspendRules = false; }
+    if (!res || !res.ok) { toast((res && res.error) || '载入失败', 'error'); return; }
     toast('示例数据已载入');
     go('#/home');
   },
@@ -358,9 +371,9 @@ export const actions = {
     });
     if (!ok) return;
     ui.suspendRender = true;
-    const res = await purgeDemo();
-    ui.suspendRender = false;
-    toast(res.removed ? '已清除 ' + res.removed + ' 条示例数据' : '没有找到示例数据');
+    let res;
+    try { res = await purgeDemo(); } finally { ui.suspendRender = false; }
+    toast(res && res.removed ? '已清除 ' + res.removed + ' 条示例数据' : '没有找到示例数据');
     go('#/home');
   },
   'ask-persist': async () => {
@@ -379,6 +392,48 @@ export const actions = {
   'restore-work': async (el) => {
     const ok = await restoreWork(el.dataset.id);
     toast(ok ? '已恢复' : '恢复失败', ok ? 'ok' : 'error');
+    go('#/trash');
+  },
+  'purge-work': async (el) => {
+    const id = el.dataset.id;
+    const w = data.works.find((x) => x.id === id);
+    if (!w) { toast('作品不存在', 'error'); return; }
+    const ok = await confirmDialog({
+      title: '永久删除这部作品？',
+      desc: '「' + w.title + '」以及它的体验、总结、摘抄、图片都会被彻底删除，无法恢复。',
+      confirmText: '永久删除',
+      danger: true
+    });
+    if (!ok) return;
+    const res = await purgeWork(id);
+    if (!res.ok) { toast(res.error || '删除失败', 'error'); return; }
+    toast('已永久删除');
+    go('#/trash');
+  },
+  'trash-empty': async () => {
+    const list = deletedWorks();
+    if (!list.length) { toast('回收站已经是空的'); return; }
+    const ok = await confirmDialog({
+      title: '清空回收站？',
+      desc: '回收站里的 ' + list.length + ' 部作品及其体验、总结、摘抄、图片会被彻底删除，无法恢复。',
+      confirmText: '全部删除',
+      danger: true
+    });
+    if (!ok) return;
+    let done = 0;
+    /* 批量删除时先别重绘：每部作品都会 emit，几十部就是几十次整页渲染 */
+    ui.suspendRender = true;
+    try {
+      for (const w of list) {
+        /* 附件留到最后统一清理一次，避免每部作品都全库扫一遍 */
+        const res = await purgeWork(w.id, { skipAttachments: true });
+        if (res.ok) done += 1;
+      }
+    } finally {
+      ui.suspendRender = false;
+    }
+    const cleaned = await cleanupUnusedAttachments();
+    toast('已永久删除 ' + done + ' 部' + (cleaned.removed ? '，回收 ' + humanSize(cleaned.freed || 0) : ''));
     go('#/trash');
   },
   'clear-all': async () => {
@@ -430,7 +485,10 @@ export const actions = {
     }
     const sum = summarizeLegacy(probe.raw);
     if (!sum.total) { toast('旧库里没有可导入的作品'); return; }
-    const byType = Object.keys(sum.byType).map((t) => MODULE_LABELS[t] || t).join('、');
+    const byType = Object.keys(sum.byType).map((t) => {
+      const def = TYPE_MAP[t];
+      return def ? def.label : t;
+    }).join('、');
     openModal({
       title: '找到 v1.63 的旧数据',
       desc: '旧库只读，导入过程不会改动它，可以反复导入用于对照。',
@@ -451,7 +509,15 @@ export const actions = {
     }).then(async (v) => {
       if (v !== 'ok') return;
       toast('正在导入，请勿关闭页面…');
-      const report = await importLegacy(probe.raw, { works: true, experiences: true, reviews: true, excerpts: true, images: true });
+      ui.suspendRender = true;
+      ui.suspendRules = true;
+      let report;
+      try {
+        report = await importLegacy(probe.raw, { works: true, experiences: true, reviews: true, excerpts: true, images: true });
+      } finally {
+        ui.suspendRender = false;
+        ui.suspendRules = false;
+      }
       openModal({
         title: '导入完成',
         body: '<div class="kv">' +
@@ -474,7 +540,10 @@ export const actions = {
   'set-pref': (el) => {
     const key = el.dataset.key;
     let val = el.dataset.value;
-    if (key === 'autoLock') val = Number(val) || 0;
+    if (key === 'autoLock') {
+      val = Number(val) || 0;
+      vault.setAutoLock(val);
+    }
     pref(key, val);
     if (key === 'theme') {
       document.documentElement.setAttribute('data-theme', val);

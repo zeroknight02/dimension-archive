@@ -211,6 +211,7 @@ function newFieldModal() {
     if (!label) { toast('字段名称不能为空', 'error'); return; }
     if (!key) key = 'c_' + uid('f').slice(-6);
     key = key.replace(/[^A-Za-z0-9_]/g, '');
+    if (!key) key = 'c_' + uid('f').slice(-6);
     const map = Object.assign({}, customFieldMap());
     map[typeId] = (map[typeId] || []).concat([{ key, label, kind, options }]);
     await saveSetting('customFields', map);
@@ -232,7 +233,8 @@ export function installPublicAPI(ctx) {
     },
     registerType(def) {
       if (!def || !def.id || !def.label) return false;
-      TYPES.push(def);
+      const i = TYPES.findIndex((t) => t.id === def.id);
+      if (i >= 0) TYPES[i] = def; else TYPES.push(def);
       TYPE_MAP[def.id] = def;
       return true;
     },

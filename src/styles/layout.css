@@ -175,20 +175,6 @@
   border-radius: 0 0 2px 2px;
   background: var(--violet);
 }
-.fab {
-  display: grid;
-  place-items: center;
-  width: 46px;
-  height: 46px;
-  margin: 0 auto;
-  border-radius: 16px;
-  color: #fff;
-  background: linear-gradient(150deg, #8A6BE8, #5B3FB0);
-  box-shadow: 0 8px 20px rgba(118, 88, 214, .42);
-  transform: translateY(-8px);
-}
-.fab:active { transform: translateY(-6px) scale(.96); }
-
 /* ---------------- 页头 ---------------- */
 
 .page-head {
@@ -235,18 +221,12 @@
 .hr { height: 1px; background: var(--line); margin: 20px 0; border: 0; }
 
 .grid { display: grid; gap: 12px; }
-.grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (min-width: 768px) {
-  .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (min-width: 1024px) {
-  .grid-wide { grid-template-columns: 1.5fr 1fr; }
 }
 
 .row-flex { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.spacer { flex: 1 1 auto; }
 
 /* 桌面端正文最大宽度，避免过度分散（说明书 16.3） */
 .prose { max-width: 68ch; }

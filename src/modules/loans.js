@@ -7,7 +7,7 @@
 import { data, loans, liveWorks, getWork, coverUrl } from '../core/repo.js';
 import { LOAN_DIRECTIONS, LOAN_STATUSES } from '../core/schema.js';
 import { ui, go } from '../core/state.js';
-import { icon, toast, openModal, confirmDialog, emptyState } from '../core/ui.js';
+import { icon, toast, openModal, confirmDialog, emptyState, closeModal } from '../core/ui.js';
 import { esc, todayISO, initials, coverColor } from '../core/format.js';
 
 function loanStatus(l) {
@@ -99,7 +99,7 @@ export function openLoan(id) {
     '<label class="field"><span class="field-label">约定归还日期</span><input class="input" type="date" id="ln-due" value="' + esc(d.dueDate) + '"></label></div>' +
     '<div class="row2"><label class="field"><span class="field-label">归还日期</span><input class="input" type="date" id="ln-back" value="' + esc(d.returnedAt) + '"></label>' +
     '<label class="field"><span class="field-label">状态</span><select class="select" id="ln-status">' +
-    LOAN_STATUSES.map((x) => '<option' + ((d.status || '借出中') === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label></div>' +
+    LOAN_STATUSES.filter((x) => x !== '已逾期').map((x) => '<option' + ((d.status || '借出中') === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label></div>' +
     '<label class="field"><span class="field-label">备注</span><textarea class="textarea" id="ln-note" rows="2">' + esc(d.note) + '</textarea></label>' +
     (cur ? '<button type="button" class="btn btn-danger btn-sm" data-action="loan-del" data-id="' + cur.id + '">删除记录</button>' : '') +
     '</div>';
@@ -124,6 +124,9 @@ export function openLoan(id) {
   }).then(async (v) => {
     if (v !== 'save') return;
     if (!d.workId && !String(d.title || '').trim()) { toast('至少填名称或关联作品'); return; }
+    /* 状态与归还日期保持一致：选「已归还」就补今天；填了归还日期就改成已归还 */
+    if (d.status === '已归还' && !d.returnedAt) d.returnedAt = todayISO();
+    if (d.returnedAt && d.status !== '已遗失' && d.status !== '已损坏') d.status = '已归还';
     const res = await loans.save(d);
     if (!res.ok) { toast(res.error || '保存失败', 'error'); return; }
     toast('已保存');
@@ -138,7 +141,7 @@ export const actions = {
   'loan-return': async (el) => {
     const cur = loans.get(el.dataset.id);
     if (!cur) return;
-    const res = await loans.save(Object.assign({}, cur, { returnedAt: todayISO() }));
+    const res = await loans.save(Object.assign({}, cur, { returnedAt: todayISO(), status: '已归还' }));
     toast(res.ok ? '已标记归还' : '操作失败', res.ok ? 'ok' : 'error');
     go('#/loans');
   },
@@ -146,8 +149,7 @@ export const actions = {
     const ok = await confirmDialog({ title: '删除这条借还记录？', confirmText: '删除', danger: true });
     if (!ok) return;
     await loans.remove(el.dataset.id);
-    const m = document.querySelector('.modal-backdrop.is-on');
-    if (m) m.remove();
+    closeModal();
     toast('已删除');
     go('#/loans');
   }

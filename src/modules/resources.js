@@ -7,7 +7,7 @@
 import { data, resources, liveWorks, getWork, experiencesOf, bucketOf } from '../core/repo.js';
 import { RESOURCE_FORMATS, RESOURCE_STATUS, RESOURCE_FORMS, typeDef } from '../core/schema.js';
 import { ui, go } from '../core/state.js';
-import { icon, toast, openModal, confirmDialog, emptyState } from '../core/ui.js';
+import { icon, toast, openModal, confirmDialog, emptyState, closeModal } from '../core/ui.js';
 import { esc, fmtSize } from '../core/format.js';
 
 /* 6.7.2 规定的八个自动视图 */
@@ -147,6 +147,7 @@ export function openResourceEditor(id, presetWorkId) {
     }
   }).then(async (v) => {
     if (v !== 'save') return;
+    if (!String(d.name || '').trim() && !d.workId) { toast('至少填资源名称或关联作品'); return; }
     const res = await resources.save(d);
     if (!res.ok) { toast(res.error || '保存失败', 'error'); return; }
     toast('已保存');
@@ -162,8 +163,7 @@ export const actions = {
     const ok = await confirmDialog({ title: '删除这条资源记录？', desc: '只删索引，不动你磁盘上的文件。', confirmText: '删除', danger: true });
     if (!ok) return;
     await resources.remove(el.dataset.id);
-    const modal = document.querySelector('.modal-backdrop.is-on');
-    if (modal) modal.remove();
+    closeModal();
     toast('已删除');
     go('#/resources');
   }

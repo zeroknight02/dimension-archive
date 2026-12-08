@@ -11,7 +11,7 @@
 import { getWork, coverUrl, detailsOf, latestExperience, workStatus, statusText, saveWork, saveReviewImage, imageUrl, deleteAttachments } from '../../core/repo.js';
 import { typeDef } from '../../core/schema.js';
 import { pref, go } from '../../core/state.js';
-import { esc, ratingShort, progressText, coverColor, initials } from '../../core/format.js';
+import { esc, ratingShort, progressText, coverColor, initials, safeUrl } from '../../core/format.js';
 
 const CT_BASE = 'assets/cartridge/';
 
@@ -346,8 +346,9 @@ function releaseHTML(w) {
   const d = detailsOf(w.id);
   const date = dayOf(d.releaseDate) || dayOf(d.airStart) || '';
   let html = '<h3>各地区发售日期</h3><dl>' + rowHTML('首发', date) + '</dl>';
-  if (d.link) {
-    html += '<a class="ct-source" href="' + esc(d.link) + '" target="_blank" rel="noopener noreferrer">查看发售来源 ↗</a>';
+  const src = safeUrl(d.link);
+  if (src) {
+    html += '<a class="ct-source" href="' + esc(src) + '" target="_blank" rel="noopener noreferrer">查看发售来源 ↗</a>';
   }
   return html;
 }
@@ -1099,7 +1100,9 @@ export class CartShelf {
       this.wake();
     };
     resize();
-    new ResizeObserver(resize).observe(stage);
+    /* 保留 observer，destroy 时断开；否则书架重渲染会累积观察者 */
+    this.resizeObserver = new ResizeObserver(resize);
+    this.resizeObserver.observe(stage);
 
     stage.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
     stage.addEventListener('pointerdown', (e) => this.down(e));
@@ -1311,6 +1314,8 @@ export class CartShelf {
   destroy() {
     cancelAnimationFrame(this.frame);
     this.frame = 0;
+    if (this.resizeObserver) { this.resizeObserver.disconnect(); this.resizeObserver = null; }
+    if (this.clearGloss) { try { this.clearGloss(); } catch (e) { /* ignore */ } }
     this.cards = [];
   }
 }

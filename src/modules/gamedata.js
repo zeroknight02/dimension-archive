@@ -10,7 +10,7 @@ import {
 } from '../core/repo.js';
 import { ACHIEVEMENT_RARITIES, PLAYTHROUGH_MODES } from '../core/schema.js';
 import { ui, go } from '../core/state.js';
-import { icon, toast, openModal, confirmDialog } from '../core/ui.js';
+import { icon, toast, openModal, confirmDialog, closeModal } from '../core/ui.js';
 import { esc, todayISO, ratingShort } from '../core/format.js';
 
 const RARITY_LABEL = {};
@@ -49,8 +49,9 @@ export function achievementsSection(w) {
     return '<div class="ach-row' + (a.done ? ' is-done' : '') + '">' +
       '<button class="ach-check" data-action="ach-toggle" data-id="' + a.id + '" aria-label="切换达成">' +
       (a.done ? icon('check', 13) : '') + '</button>' +
-      '<span class="ach-main"><b>' + esc(a.name) + (a.hidden ? '<i class="ach-hidden">隐藏</i>' : '') + '</b>' +
-      (a.desc ? '<i>' + esc(a.desc) + '</i>' : '') +
+      '<span class="ach-main"><b>' + esc(a.hidden && !a.done ? '隐藏成就' : a.name) +
+      (a.hidden ? '<i class="ach-hidden">隐藏</i>' : '') + '</b>' +
+      (a.desc && (!a.hidden || a.done) ? '<i>' + esc(a.desc) + '</i>' : '') +
       (Number(a.total) > 0 ? '<span class="ach-prog"><i style="width:' + prog + '%"></i></span>' : '') +
       '</span>' +
       '<span class="ach-side">' +
@@ -267,8 +268,7 @@ export const actions = {
     const ok = await confirmDialog({ title: '删除这个成就？', confirmText: '删除', danger: true });
     if (!ok) return;
     await achievements.hardRemove(a.id);
-    const m = document.querySelector('.modal-backdrop.is-on');
-    if (m) m.remove();
+    closeModal();
     toast('已删除');
     go('#/work/' + a.workId);
   },
@@ -283,8 +283,7 @@ export const actions = {
     const ok = await confirmDialog({ title: '删除第 ' + p.no + ' 周目？', confirmText: '删除', danger: true });
     if (!ok) return;
     await playthroughs.hardRemove(p.id);
-    const m = document.querySelector('.modal-backdrop.is-on');
-    if (m) m.remove();
+    closeModal();
     toast('已删除');
     go('#/work/' + p.workId);
   },

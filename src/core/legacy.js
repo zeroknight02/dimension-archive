@@ -118,7 +118,9 @@ function cleanFields(meta) {
 function normalizeLegacy(r) {
   const type = TYPE_MAP[r.type] ? r.type : 'book';
   const status = ['wish', 'todo', 'doing', 'paused', 'done', 'dropped', 'redoing'].indexOf(r.status) >= 0 ? r.status : 'wish';
-  const created = r.createdAt ? new Date(r.createdAt).toISOString() : new Date().toISOString();
+  /* 旧库里的时间可能是坏字符串，new Date(...).toISOString() 会直接抛错 */
+  const dt = r.createdAt ? new Date(r.createdAt) : new Date();
+  const created = (dt && !isNaN(dt.getTime()) ? dt : new Date()).toISOString();
   return {
     work: {
       id: '',
